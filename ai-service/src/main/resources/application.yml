@@ -14,25 +14,23 @@ spring:
     template:
       default-topic: ai.responses.v1
     producer:
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
       properties:
         spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,chatrequest:com.beanvisionary.common.ChatRequest
   ai:
     ollama:
       base-url: http://localhost:11434
       chat:
-        options:
-          model: gpt-oss:120b-cloud
-        streaming: false
+        model: gpt-oss:120b-cloud
       embedding:
-        options:
-          model: nomic-embed-text
+        model: nomic-embed-text
     vectorstore:
       qdrant:
         host: localhost
         port: 6334
         collection-name: rag_docs
-        initialize-schema: true
+        # vector-service owns the collection schema; ai-service only reads
+        initialize-schema: false
 app:
   cleanup:
     interval-ms: 300000

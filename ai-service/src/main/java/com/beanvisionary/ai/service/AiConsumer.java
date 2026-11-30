@@ -2,7 +2,7 @@ package com.beanvisionary.ai.service;
 
 import com.beanvisionary.common.ChatResponse;
 import com.beanvisionary.common.ChatRequest;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.SystemMessage;

@@ -1,9 +1,9 @@
 package com.beanvisionary.ai.service;
 
 import com.beanvisionary.common.ToolCall;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -45,7 +45,7 @@ public class CustomOllamaService {
 
     public CustomOllamaService(
             @Value("${spring.ai.ollama.base-url}") String baseUrl,
-            @Value("${spring.ai.ollama.chat.options.model}") String modelName,
+            @Value("${spring.ai.ollama.chat.model}") String modelName,
             KafkaTemplate<String, Object> kafkaTemplate,
             @Lazy ToolResultConsumer toolResultConsumer) {
         this.baseUrl = baseUrl;
@@ -69,7 +69,7 @@ public class CustomOllamaService {
             );
 
             String response = restClient.post()
-                    .uri(UriComponentsBuilder.fromHttpUrl(baseUrl).path("/api/chat").build().toUri())
+                    .uri(UriComponentsBuilder.fromUriString(baseUrl).path("/api/chat").build().toUri())
                     .body(requestBody)
                     .retrieve()
                     .body(String.class);
@@ -111,7 +111,7 @@ public class CustomOllamaService {
         List<ToolCall> detectedToolCalls = new ArrayList<>();
         
         try {
-            restClient.post().uri(UriComponentsBuilder.fromHttpUrl(baseUrl).path("/api/chat").build().toUri()).body(requestBody).exchange((req, resp) -> {
+            restClient.post().uri(UriComponentsBuilder.fromUriString(baseUrl).path("/api/chat").build().toUri()).body(requestBody).exchange((req, resp) -> {
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.getBody(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = reader.readLine()) != null) {
@@ -138,7 +138,8 @@ public class CustomOllamaService {
                             if (toolCallsNode.isArray()) {
                                 for (JsonNode toolCallNode : toolCallsNode) {
                                     String toolName = toolCallNode.path("function").path("name").asText();
-                                    String argumentsJson = toolCallNode.path("function").path("arguments").asText();
+                                    JsonNode argumentsNode = toolCallNode.path("function").path("arguments");
+                                    String argumentsJson = argumentsNode.isObject() ? argumentsNode.toString() : argumentsNode.asString("");
                                     try {
                                         Map<String, Object> arguments;
                                         if (argumentsJson == null || argumentsJson.trim().isEmpty()) {
@@ -405,7 +406,7 @@ public class CustomOllamaService {
         } else {
 
             if (fragment.length() >= currentLength &&
-                    fragment.regionMatches(0, responseContent, 0, currentLength)) {
+                    fragment.startsWith(responseContent.toString())) {
 
                 if (fragment.length() > currentLength) {
                     responseContent.append(fragment.substring(currentLength));

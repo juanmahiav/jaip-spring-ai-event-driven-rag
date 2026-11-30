@@ -102,7 +102,7 @@ public class ToolResultConsumer {
                 
                 String resultJson = "null";
                 try {
-                    resultJson = new com.fasterxml.jackson.databind.ObjectMapper()
+                    resultJson = tools.jackson.databind.json.JsonMapper.builder().build()
                             .valueToTree(result).toPrettyString();
                 } catch (Exception e) {
                     logger.warn("Could not format result as JSON: {}", e.getMessage());

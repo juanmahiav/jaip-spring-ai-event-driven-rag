@@ -1,7 +1,7 @@
 package com.beanvisionary.mcp;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -75,7 +75,7 @@ public class ToolsService {
         try (InputStream is = getClass().getResourceAsStream(cp)) {
             if (is == null) throw new IllegalStateException("Missing resource: " + cp);
             return om.readValue(is, ref);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (tools.jackson.core.JacksonException e) {
             throw new RuntimeException("Failed to parse JSON from resource: " + cp, e);
         } catch (java.io.IOException e) {
             throw new RuntimeException("I/O error reading JSON resource: " + cp, e);

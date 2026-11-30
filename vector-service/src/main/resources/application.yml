@@ -3,7 +3,7 @@ spring:
   ai:
     ollama:
       base-url: http://localhost:11434
-      embedding.options.model: nomic-embed-text
+      embedding.model: nomic-embed-text
     vectorstore:
       qdrant:
         host: localhost
