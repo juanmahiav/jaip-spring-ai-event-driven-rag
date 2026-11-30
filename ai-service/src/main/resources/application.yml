@@ -1,38 +1,68 @@
-server.port: 8080
+server:
+  port: ${SERVER_PORT:8080}
+
 spring:
+  application:
+    name: ai-service
+  http:
+    clients:
+      connect-timeout: 5s
+      # Large local models can take minutes to load on the first request.
+      read-timeout: ${OLLAMA_READ_TIMEOUT:5m}
   kafka:
-    bootstrap-servers: localhost:29092
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
     consumer:
       group-id: ai-service
       auto-offset-reset: earliest
-      enable-auto-commit: true
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      properties:
-        session.timeout.ms: 30000
-        heartbeat.interval.ms: 10000
-    template:
-      default-topic: ai.responses.v1
     producer:
       value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
       properties:
-        spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,chatrequest:com.beanvisionary.common.ChatRequest
+        spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent
   ai:
+    chat:
+      client:
+        tool-calling:
+          # User-controlled tool execution: ChatClient returns the tool calls proposed by the model
+          # instead of running them. tool-service executes them asynchronously via Kafka.
+          enabled: false
     ollama:
-      base-url: http://localhost:11434
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
       chat:
-        model: gpt-oss:120b-cloud
+        model: ${OLLAMA_CHAT_MODEL:gpt-oss:20b}
+        temperature: 0.2
       embedding:
-        model: nomic-embed-text
+        model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
     vectorstore:
       qdrant:
-        host: localhost
-        port: 6334
-        collection-name: rag_docs
+        host: ${QDRANT_HOST:localhost}
+        port: ${QDRANT_GRPC_PORT:6334}
+        collection-name: ${QDRANT_COLLECTION:rag_docs}
         # vector-service owns the collection schema; ai-service only reads
         initialize-schema: false
+    mcp:
+      client:
+        name: ai-service
+        type: SYNC
+        # Used for tools/list only. Initialised lazily so ai-service starts before the MCP server.
+        initialized: false
+        request-timeout: 30s
+        streamable-http:
+          connections:
+            business-tools:
+              url: ${MCP_BASE_URL:http://localhost:8091}
+              endpoint: /mcp
+
 app:
-  cleanup:
-    interval-ms: 300000
-    expiration-time-ms: 3600000
-management.endpoints.web.exposure.include: health,info,prometheus
+  chat:
+    timeout: 5m
+  rag:
+    top-k: 4
+    similarity-threshold: 0.5
+  tools:
+    dedup-ttl: 1h
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

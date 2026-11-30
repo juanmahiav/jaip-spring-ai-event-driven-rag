@@ -74,13 +74,17 @@ function connectSock() {
         const payload = JSON.parse(m.body);
         const ans = payload.answer || '';
         if (ans.startsWith('[partial]')) {
-          log('[partial] ' + ans.replace('[partial]','').trim(),'partial');
-
-          currentResponse += ans.replace('[partial]','').trim();
+          // Streaming chunks carry only the new text (delta).
+          currentResponse += ans.substring('[partial]'.length);
           updateResponseBox(currentResponse);
         } else {
           log(ans,'final');
-
+          if (payload.toolCalls && payload.toolCalls.length) {
+            log('Tool calls: ' + JSON.stringify(payload.toolCalls),'meta');
+          }
+          if (payload.citations && payload.citations.length) {
+            log('Sources: ' + payload.citations.join(', '),'meta');
+          }
           currentResponse = ans;
           updateResponseBox(currentResponse);
         }

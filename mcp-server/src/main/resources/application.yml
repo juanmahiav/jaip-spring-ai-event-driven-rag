@@ -1,6 +1,34 @@
-server.port: 8091
-management.endpoints.web.exposure.include: health,info,prometheus
-error:
-  include-message: always
-  include-exception: true
-  include-stacktrace: always
+server:
+  port: ${SERVER_PORT:8091}
+
+spring:
+  application:
+    name: mcp-server
+  ai:
+    mcp:
+      server:
+        name: beanvisionary-business-tools
+        version: "@project.version@"
+        type: SYNC
+        # Streamable HTTP (MCP spec 2025-03-26+). Endpoint: POST/GET /mcp
+        protocol: STREAMABLE
+        instructions: >
+          Business tools for compliance screening (checkSanctionsList), order lookup (lookupOrder)
+          and marketing campaigns (launchCampaign).
+        capabilities:
+          tool: true
+          resource: false
+          prompt: false
+          completion: false
+        streamable-http:
+          mcp-endpoint: /mcp
+
+app:
+  campaigns:
+    max-budget: ${APP_CAMPAIGNS_MAX_BUDGET:10000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

@@ -9,10 +9,5 @@
     </parent>
     <artifactId>common</artifactId>
 
-    <dependencies>
-        <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-annotations</artifactId>
-        </dependency>
-    </dependencies>
+    <!-- Plain Java records shared by all services: no runtime dependencies. -->
 </project>

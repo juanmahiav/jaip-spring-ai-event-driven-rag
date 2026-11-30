@@ -1,13 +1,28 @@
-server.port: 8081
+server:
+  port: ${SERVER_PORT:8081}
+
 spring:
+  application:
+    name: vector-service
+  http:
+    clients:
+      connect-timeout: 5s
+      read-timeout: ${OLLAMA_READ_TIMEOUT:5m}
   ai:
     ollama:
-      base-url: http://localhost:11434
-      embedding.model: nomic-embed-text
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      embedding:
+        model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
     vectorstore:
       qdrant:
-        host: localhost
-        port: 6334
-        collection-name: rag_docs
+        host: ${QDRANT_HOST:localhost}
+        port: ${QDRANT_GRPC_PORT:6334}
+        collection-name: ${QDRANT_COLLECTION:rag_docs}
+        # vector-service owns the collection schema (dimensions come from the embedding model)
         initialize-schema: true
-management.endpoints.web.exposure.include: health,info,prometheus
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

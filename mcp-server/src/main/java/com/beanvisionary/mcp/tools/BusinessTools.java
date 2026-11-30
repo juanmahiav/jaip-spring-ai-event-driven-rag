@@ -1,0 +1,108 @@
+package com.beanvisionary.mcp.tools;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.ai.mcp.annotation.McpToolParam;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+/**
+ * The business tools exposed over MCP ({@code tools/list}, {@code tools/call}).
+ * <p>
+ * The data comes from {@code classpath:data/*.json}. Arguments are validated here as well as in tool-service, so
+ * the server stays safe when it is called by other MCP clients.
+ */
+@Component
+public class BusinessTools {
+
+    private static final Logger log = LoggerFactory.getLogger(BusinessTools.class);
+    private static final Pattern ORDER_ID = Pattern.compile("^[A-Za-z]\\d{4,10}$");
+
+    private final Map<String, Order> orders;
+    private final SanctionsScreening screening;
+    private final double maxCampaignBudget;
+
+    public BusinessTools(JsonMapper jsonMapper,
+                         @Value("${app.campaigns.max-budget:10000}") double maxCampaignBudget) {
+        this.orders = read(jsonMapper, "data/orders.json", new TypeReference<>() {});
+        this.screening = new SanctionsScreening(read(jsonMapper, "data/sanctions.json", new TypeReference<List<String>>() {}));
+        this.maxCampaignBudget = maxCampaignBudget;
+    }
+
+    @McpTool(name = "checkSanctionsList",
+            description = "Screen a person or company name against the sanctions list. "
+                    + "Use it when the user asks whether someone is sanctioned or can be onboarded.",
+            annotations = @McpTool.McpAnnotations(title = "Sanctions screening", readOnlyHint = true,
+                    destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public SanctionsCheckResult checkSanctionsList(
+            @McpToolParam(description = "Full name of the person or company to screen, e.g. 'John Danger'",
+                    required = true) String name) {
+        requireLength("name", name, 2, 200);
+        SanctionsCheckResult result = screening.screen(name);
+        log.info("checkSanctionsList match={} rule={}", result.match(), result.rule());
+        return result;
+    }
+
+    @McpTool(name = "lookupOrder",
+            description = "Look up the status, total and items of an order by its id.",
+            annotations = @McpTool.McpAnnotations(title = "Order lookup", readOnlyHint = true,
+                    destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public OrderLookupResult lookupOrder(
+            @McpToolParam(description = "Order id: one letter followed by 4-10 digits, e.g. 'A1234'",
+                    required = true) String orderId) {
+        if (orderId == null || !ORDER_ID.matcher(orderId.trim()).matches()) {
+            throw new IllegalArgumentException("orderId must be one letter followed by 4-10 digits");
+        }
+        String id = orderId.trim().toUpperCase(Locale.ROOT);
+        Order order = orders.get(id);
+        return new OrderLookupResult(id, order != null, order);
+    }
+
+    @McpTool(name = "launchCampaign",
+            description = "Schedule a marketing campaign. Only call it when the user explicitly asks to launch "
+                    + "or create a campaign and gives a budget.",
+            annotations = @McpTool.McpAnnotations(title = "Launch campaign", readOnlyHint = false,
+                    destructiveHint = false, idempotentHint = false, openWorldHint = false))
+    public CampaignLaunchResult launchCampaign(
+            @McpToolParam(description = "Campaign budget in US dollars, greater than 0", required = true) Double budget,
+            @McpToolParam(description = "Marketing channel, e.g. 'LinkedIn' or 'Facebook'", required = false) String channel,
+            @McpToolParam(description = "Target audience id", required = false) Integer audienceId,
+            @McpToolParam(description = "Creative asset identifier", required = false) String creative) {
+        if (budget == null || budget <= 0) {
+            throw new IllegalArgumentException("budget must be greater than 0");
+        }
+        if (budget > maxCampaignBudget) {
+            throw new IllegalArgumentException("budget exceeds the maximum allowed (" + maxCampaignBudget + ")");
+        }
+        String campaignId = "cmp_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        log.info("launchCampaign campaignId={} budget={} channel={}", campaignId, budget, channel);
+        return new CampaignLaunchResult(campaignId, "SCHEDULED", budget, channel, audienceId, creative);
+    }
+
+    private static void requireLength(String field, String value, int min, int max) {
+        int length = value == null ? 0 : value.trim().length();
+        if (length < min || length > max) {
+            throw new IllegalArgumentException(field + " must be between " + min + " and " + max + " characters");
+        }
+    }
+
+    private static <T> T read(JsonMapper jsonMapper, String path, TypeReference<T> type) {
+        try (InputStream in = new ClassPathResource(path).getInputStream()) {
+            return jsonMapper.readValue(in, type);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read " + path, e);
+        }
+    }
+}

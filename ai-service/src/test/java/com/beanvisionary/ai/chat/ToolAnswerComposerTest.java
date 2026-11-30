@@ -1,0 +1,54 @@
+package com.beanvisionary.ai.chat;
+
+import com.beanvisionary.common.ToolResultEvent;
+import com.beanvisionary.common.ToolResultEvent.Status;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+class ToolAnswerComposerTest {
+
+    private final ChatClient chatClient = mock(ChatClient.class);
+    private final ToolAnswerComposer composer = new ToolAnswerComposer(chatClient, JsonMapper.builder().build());
+
+    private static ToolResultEvent result(String tool, Status status, Map<String, Object> result, String error) {
+        return new ToolResultEvent("r-1", "u-1", "s-1", "question", tool, Map.of("name", "John Danger"),
+                status, result, error, 12, List.of(), Instant.now());
+    }
+
+    @Test
+    void sanctionsMatchesUseTheDeterministicTemplateWithoutCallingTheModel() {
+        String answer = composer.compose(result("checkSanctionsList", Status.SUCCESS,
+                Map.of("name", "John Danger", "match", true, "score", 1.0, "rule", "exact"), null));
+
+        assertThat(answer).startsWith("**SANCTIONS MATCH FOUND** for 'John Danger'")
+                .contains("rule: exact").contains("confidence: 100%");
+        verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    void sanctionsNoHitIsReportedDeterministically() {
+        String answer = composer.compose(result("checkSanctionsList", Status.SUCCESS,
+                Map.of("name", "Mary Smith", "match", false, "score", 0.0, "rule", "no-hit"), null));
+
+        assertThat(answer).startsWith("**NO SANCTIONS MATCH** for 'Mary Smith'");
+        verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    void rejectedAndFailedCallsAreExplained() {
+        assertThat(composer.compose(result("launchCampaign", Status.REJECTED, null, "not allowed")))
+                .contains("was not executed: not allowed");
+        assertThat(composer.compose(result("lookupOrder", Status.ERROR, null, "timeout")))
+                .contains("failed: timeout");
+        verifyNoInteractions(chatClient);
+    }
+}
