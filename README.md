@@ -1,160 +1,296 @@
-# Spring AI Event-Driven RAG with Tools
-Date : Oct 06 · Version: v0.2.0
+# Event-driven RAG with Spring AI, Kafka and MCP tools
 
-Event-driven microservices architecture built with Spring AI, Apache Kafka, and Ollama for Retrieval-Augmented Generation (RAG) plus tool execution via Model Context Protocol (MCP). Includes vector search (Qdrant), local LLM reasoning, and observability with Prometheus + Grafana.
+[![CI](https://github.com/juanmahiav/jaip-spring-ai-event-driven-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/juanmahiav/jaip-spring-ai-event-driven-rag/actions/workflows/ci.yml)
+
+Version 0.3.0 · 2026-11-30 · [Changelog](docs/CHANGELOG.md)
+
+A reference implementation of an AI assistant built as event-driven microservices: **Spring Boot 4.2** and
+**Spring AI 2.1** services communicate over **Apache Kafka**, answer questions with **RAG** over a **Qdrant**
+knowledge base using **Ollama** models, and execute business tools through a real **Model Context Protocol (MCP)**
+server. Every request can be followed end to end in **Prometheus/Grafana** and **Tempo**, and tool use is governed
+by an allowlist, schema validation and an audit trail.
+
+## What this project demonstrates
+
+- **RAG with citations.** `ai-service` retrieves context from Qdrant with Spring AI (`VectorStore`,
+  `OllamaEmbeddingModel`), streams the answer from `OllamaChatModel` through `ChatClient`, and returns the ids of the
+  documents it used.
+- **Tools over MCP.** `mcp-server` publishes `checkSanctionsList`, `lookupOrder` and `launchCampaign` with
+  `@McpTool` over streamable HTTP. The tool list the model sees comes from `tools/list`, not from a hand-written
+  prompt. Tools are executed by `tool-service` with `tools/call`.
+- **Event-driven tool execution.** The model only *proposes* a tool call (Spring AI user-controlled tool execution).
+  The call travels as an event (`ai.tool.calls.v1`), is checked and executed by `tool-service`, and the result comes
+  back on `ai.tool.results.v1`. All the context a step needs travels in the event: no per-request state is kept in
+  memory.
+- **Governance.** Allowlisted tools only, arguments validated against the published JSON schema, a structured audit
+  record for every call, a deterministic (non-LLM) sanctions verdict, typed Kafka contracts without wildcard
+  deserialization, and input limits at the gateway.
+- **Observability.** Metrics from every service in Prometheus, a provisioned Grafana dashboard (latency per service,
+  Kafka throughput, tool calls, LLM latency and tokens, errors) and distributed traces in Tempo that follow a request
+  through Kafka, the LLM, the vector store and the MCP server.
+- **Evaluation.** A labelled question set (English and Spanish) and an evaluation module that compares embedding
+  models and scores answers. It is how the default embedding model and similarity threshold were chosen.
+- **Quality.** 55 tests, including Testcontainers integration tests with real Kafka and Qdrant and a scripted test
+  double instead of the LLM, run by GitHub Actions on every pull request.
 
 ## Architecture
 
-![Event-Driven Microservices with RAG & Tools](docs/architecture/overall_architecture_1.0.png)
+```mermaid
+flowchart LR
+    UI["Browser UI<br/>(served by edge-gateway)"] -- "POST /api/chat" --> GW[edge-gateway]
+    GW -- "STOMP over WebSocket" --> UI
+    GW -- "ai.requests.v1" --> K[(Kafka)]
+    K -- "ai.requests.v1" --> AI[ai-service]
+    AI -- "similarity search" --> Q[(Qdrant)]
+    AI -- "chat + embeddings" --> O[Ollama]
+    AI -. "tools/list<br/>(definitions only)" .-> MCP[mcp-server]
+    AI -- "ai.tool.calls.v1" --> K
+    K -- "ai.tool.calls.v1" --> TS[tool-service]
+    TS -- "tools/list, tools/call<br/>(MCP streamable HTTP)" --> MCP
+    TS -- "ai.tool.results.v1<br/>ai.tool.audit.v1" --> K
+    K -- "ai.tool.results.v1" --> AI
+    AI -- "ai.responses.v1" --> K
+    K -- "ai.responses.v1" --> GW
+    VS[vector-service] -- "upsert / search" --> Q
+    VS -- embeddings --> O
+```
 
-## Processing Flow
+| Service | Port | Responsibility |
+|---|---|---|
+| [edge-gateway](docs/modules/edge-gateway.md) | 8083 | REST ingestion, WebSocket delivery, demo UI |
+| [ai-service](docs/modules/ai-service.md) | 8080 | Retrieval, LLM calls, tool proposals, final answers |
+| [tool-service](docs/modules/tool-service.md) | 8082 | Tool policy, MCP client, audit trail |
+| [mcp-server](docs/modules/mcp-server.md) | 8091 | MCP server exposing the business tools |
+| [vector-service](docs/modules/vector-service.md) | 8081 | Document ingestion and search in Qdrant |
+| `rag-eval` | – | Offline evaluation of retrieval and answers |
 
-![Event-Driven Flow](docs/architecture/flow.png)
+### Request flow with a tool
 
-## Pre-requisites
+```mermaid
+sequenceDiagram
+    participant U as Client
+    participant G as edge-gateway
+    participant A as ai-service
+    participant T as tool-service
+    participant M as mcp-server
+    U->>G: POST /api/chat "Is John Danger on the sanctions list?"
+    G-->>U: 202 QUEUED (subscribe /topic/replies.{session})
+    G->>A: ai.requests.v1
+    A->>A: retrieve context (Qdrant), tool definitions (MCP tools/list)
+    A->>A: stream from the LLM: model proposes checkSanctionsList(name)
+    A->>T: ai.tool.calls.v1
+    T->>T: allowlist + JSON schema validation
+    T->>M: tools/call checkSanctionsList
+    M-->>T: {match: true, rule: exact, score: 1.0}
+    T->>T: audit record (log + ai.tool.audit.v1)
+    T->>A: ai.tool.results.v1
+    A->>A: deterministic verdict (sanctions) or second LLM pass (other tools)
+    A->>G: ai.responses.v1
+    G-->>U: final answer + tool calls + citations (WebSocket)
+```
 
-* Ollama with nomic-embed-text. You can use Ollama Cloud too ([Ollama's documentation](https://docs.ollama.com))
-* At least one model loaded in Ollama (gpt-oss:20b, ddeepseek-v3.1:671b-cloud, gemma3:latest, etc). ([List of all available models](https://ollama.com/search))
-* Make sure the application.yml correctly points to the model you've installed.
+## Tech stack
 
-# Testing the Event-Driven RAG System
+| | Version |
+|---|---|
+| Java | 21 |
+| Spring Boot | 4.2.0 |
+| Spring AI | 2.1.0 (MCP Java SDK 2.2.0) |
+| Spring Kafka / Kafka | 4.2.0 / Apache Kafka 4.4 (KRaft) |
+| Jackson | 3.1 |
+| Qdrant | 1.18 |
+| Ollama models | `gpt-oss:20b` (chat), `qwen3-embedding:0.6b` (embeddings) by default |
+| Observability | Micrometer, OpenTelemetry (OTLP), Prometheus 3.16, Grafana 13.3, Tempo 2.10 |
+| Tests | JUnit 6, Testcontainers 2.0 |
 
-## Prerequisites
+## Quickstart
 
-### Before testing, ensure all services are running:
+**Prerequisites:** Docker with about 6 GB of memory for containers, and [Ollama](https://ollama.com) on the host.
 
-1. Start Docker services: 
+1. Pull the models (the chat model needs about 14 GB of RAM; see [other options](#models)):
 
-    ```bash
-    docker compose -f docker/compose.yml up -d
-    ```
+   ```bash
+   ollama pull gpt-oss:20b
+   ```
 
-2. Create the topics
+   ```bash
+   ollama pull qwen3-embedding:0.6b
+   ```
 
-    `docker exec -it $(docker ps --filter name=kafka -q) bash`
+2. Start everything:
 
-    `export KAFKA_BIN=/opt/kafka/bin`
+   ```bash
+   docker compose -f docker/compose.yml up -d --build
+   ```
 
-    ```bash
-    $KAFKA_BIN/kafka-topics.sh --bootstrap-server localhost:9092 \
-    --create --if-not-exists --topic ai.tool.calls.v1 --partitions 1 --replication-factor 1
-    ```
+   The first build takes a few minutes. The `kb-seed` container loads
+   [`knowledge-base/documents.json`](knowledge-base/documents.json) (14 documents of a fictional coffee company) into
+   Qdrant once `vector-service` is healthy.
 
-    ```bash
-    $KAFKA_BIN/kafka-topics.sh --bootstrap-server localhost:9092 \
-    --create --if-not-exists --topic ai.tool.results.v1 --partitions 1 --replication-factor 1
-    ```
-    ```bash
-    $KAFKA_BIN/kafka-topics.sh --bootstrap-server kafka:9092 \
-    --create --if-not-exists --topic ai.responses.v1 --partitions 1 --replication-factor 1
-    ```
+3. Open the demo UI at <http://localhost:8083>, press **Connect** and send a question.
 
-    ```bash
-    $KAFKA_BIN/kafka-topics.sh --bootstrap-server kafka:9092 \
-    --create --if-not-exists --topic ai.requests.v1 --partitions 1 --replication-factor 1
-    ```
+| URL | What |
+|---|---|
+| <http://localhost:8083> | Demo UI (edge-gateway) |
+| <http://localhost:3000> | Grafana: *Event RAG → Event-driven RAG* dashboard, Tempo traces (anonymous viewer) |
+| <http://localhost:9090> | Prometheus |
+| <http://localhost:8091/mcp> | MCP endpoint (streamable HTTP) |
 
-3. Start each module in separate terminals:
+All ports are bound to `127.0.0.1`. The stack is a local demo with no authentication.
 
-    #### Terminal 1
-    `mvn clean install`
+### Models
 
-    #### Terminal 2
-    `mvn -q -pl vector-service spring-boot:run`
+The chat model must support tool calling. Configure models in `docker/.env` (copy
+[`docker/.env.example`](docker/.env.example)):
 
-    #### Terminal 3
-    `mvn -q -pl ai-service spring-boot:run`
+| Option | Settings |
+|---|---|
+| Local (default) | `OLLAMA_CHAT_MODEL=gpt-oss:20b` |
+| Ollama Cloud | run `ollama signin` on the host, then `OLLAMA_CHAT_MODEL=gpt-oss:120b-cloud` |
+| Ollama in a container | `docker compose --profile ollama up -d` and `OLLAMA_BASE_URL=http://ollama:11434` |
 
-    #### Terminal 4
-    `mvn -q -pl tool-service spring-boot:run`
+Changing the embedding model requires a new `QDRANT_COLLECTION` (vector sizes differ) and a re-seed:
+`docker compose -f docker/compose.yml up kb-seed`.
 
-    #### Terminal 5
-    `mvn -q -pl edge-gateway spring-boot:run`
+## Try it
 
-    ### Terminal 6
-    `mvn -q -DskipTests -pl mcp-server -am package`
-    `docker compose -f docker/compose.yml up -d --build mcp-server`
+Send requests from the UI or with `curl`; answers arrive on the WebSocket topic returned in `subscription`.
 
-4. Check if Qdrant is accessible:
+```bash
+curl -s -X POST localhost:8083/api/chat -H 'Content-Type: application/json' -d '{"sessionId":"demo","query":"How many days do I have to get a full refund?"}'
+```
 
-    ```bash    
-    curl -s http://localhost:6333
-    ```
+**Scenario 1 – no tool needed (RAG).** *"How many days do I have to get a full refund?"* or *"¿Cuánto cuesta el envío
+exprés?"*. The answer is streamed, `toolCalls` is empty and `citations` lists the documents used, e.g.
+`["doc:refund-policy"]`.
 
-5. Check if Kafka is running:
-    
-    ```bash
-    docker ps | grep kafka
-    ```
+**Scenario 2 – tool needed.** *"Is John Danger on the sanctions list?"*. The model proposes `checkSanctionsList`,
+`tool-service` executes it over MCP and the answer is the fixed compliance template:
+`**SANCTIONS MATCH FOUND** for 'John Danger' (rule: exact, confidence: 100%) …`, with
+`toolCalls: [{"name":"checkSanctionsList","args":{"name":"John Danger"}}]`.
 
-6. Add documents to vector store:
+Other tools: *"What is the status of order A1234?"* (`lookupOrder`, answer written by a second model pass) and
+*"Schedule a Facebook campaign for audience 7 with a budget of 2500 dollars and creative CR-1"* (`launchCampaign`;
+budgets above `APP_CAMPAIGNS_MAX_BUDGET` are refused by the MCP server).
 
-    ```bash
-    curl -X POST http://localhost:8081/vectors/upsert \
-      -H "Content-Type: application/json" \
-      -d '[
-        {
-          "id": "doc:1",
-          "text": "Qdrant is a vector database for semantic search and retrieval. It stores vectors and metadata and supports filtering and payloads."
-        }
-      ]'
-    ```
+Inspect the MCP server directly with any MCP client, e.g. [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+pointed at `http://localhost:8091/mcp` (transport: streamable HTTP).
 
-7. Search in vector store:
+## Observability
 
-    ```bash
-    curl "http://localhost:8081/vectors/search?q=What%20is%20Qdrant%3F&k=1"
-    ```
+- **Metrics** (`/actuator/prometheus` on every service, tagged with `application`): HTTP latency, Kafka listener and
+  producer timers (`spring_kafka_listener_seconds`, `spring_kafka_template_seconds`), Kafka client throughput,
+  LLM and embedding latency and token usage (`gen_ai_client_operation_seconds`, `gen_ai_client_token_usage_total`),
+  vector search latency (`db_vector_client_operation_seconds`), MCP tool calls (`mcp_tool_call_seconds`,
+  `tool_calls_total{status}`) and chat outcomes (`ai_chat_requests_total{outcome}`).
+- **Dashboard**: provisioned from [`docker/grafana/dashboards/event-rag.json`](docker/grafana/dashboards/event-rag.json)
+  (generated by [`generate-dashboard.py`](docker/grafana/generate-dashboard.py)), with exemplars that link latency
+  points to traces.
+- **Traces**: Micrometer Tracing with the OpenTelemetry bridge exports OTLP to Tempo. Kafka observations carry the
+  context in record headers, and `tool-service` forwards the W3C `traceparent` header to the MCP server, so one trace
+  shows `edge-gateway → ai-service (Qdrant, embedding, LLM) → tool-service → mcp-server → ai-service → edge-gateway`.
+  Logs include the trace id.
 
-## Testing Scenario 1: No Tool Needed
+## Governance and LLMOps
 
-This scenario tests when the AI can answer a question directly without requiring any external tools.
+| Control | Where |
+|---|---|
+| The model only sees allowlisted tools (`APP_TOOLS_ALLOWED`) | `ai-service` – `McpToolFilter` |
+| Tools are never executed by `ai-service` (`spring.ai.chat.client.tool-calling.enabled=false`, definition-only callbacks) | `ai-service` |
+| Allowlist enforced again, undeclared arguments rejected, arguments validated against the tool's JSON schema | `tool-service` – `ToolPolicy` |
+| Domain rules (name length, order id format, maximum campaign budget) | `mcp-server` |
+| Audit record per tool call: request, user, session, trace id, tool, arguments, policy decision, status, result, latency, timestamp | `tool-service` – log `tool-audit` and topic `ai.tool.audit.v1` |
+| Compliance verdicts are rendered from a template, never paraphrased by the model | `ai-service` – `ToolAnswerComposer` |
+| Answers cite the retrieved documents | `ChatResponse.citations` |
+| Prompts versioned with the code and shared with the evaluation | `common` – `PromptTemplates` |
+| Typed Kafka events with explicit type mappings; only `com.beanvisionary.common` is trusted | all Kafka consumers |
+| Query length limit, sanitised session ids, explicit WebSocket origins | `edge-gateway` |
 
-### Using HTTP Ingestion + WebSocket Streaming
+The audit trail contains tool arguments and results, which may include personal data. In a real deployment it should
+be masked or access-controlled.
 
-You can trigger the event-driven flow by calling the REST ingest endpoint exposed by `edge-gateway` and subscribing over WebSocket/STOMP for streaming responses.
+### RAG evaluation
 
-1. Run python3 -m http.server 8000 inside of public folder
+[`eval/questions.json`](eval/questions.json) has 34 questions over the knowledge base: 21 in English, 9 in Spanish
+and 4 that the corpus cannot answer. Each has the ids of the relevant documents and the facts a correct answer must
+contain. [`eval/run-eval.sh`](eval/run-eval.sh) indexes the corpus with each embedding model (one Qdrant collection
+per model), measures retrieval and, with `EVAL_ANSWERS=true`, generates answers with the same prompt template as
+`ai-service`.
 
-2. Press Connect (SocketJS) button.
+Retrieval on 2026-11-30 (full report: [`eval/reports/latest.md`](eval/reports/latest.md)):
 
-3. Press Send Query button.
+| Embedding model | Hit@1 | Hit@1 (Spanish) | MRR | Best similarity threshold (accuracy) |
+|---|---|---|---|---|
+| nomic-embed-text (v0.2.0 default) | 0.87 | 0.56 | 0.91 | none separates (88%) |
+| nomic-embed-text-v2-moe | 1.00 | 1.00 | 1.00 | 0.38 (97%) |
+| embeddinggemma | 1.00 | 1.00 | 1.00 | 0.40 (97%) |
+| **qwen3-embedding:0.6b** (v0.3.0 default) | 1.00 | 1.00 | 1.00 | 0.55 (100%) |
 
-4. Observe streaming messages arriving on Stream Log.
+Answers with `gpt-oss:20b`, before and after changing the default embedding model and threshold
+([baseline report](eval/reports/baseline-v0.2.0-nomic-embed-text.md)):
 
-**Expected Result**: Note that toolCalls is empty, indicating no tools were needed.
+| Configuration | Fact recall | Abstains when it should not | Abstains when it should |
+|---|---|---|---|
+| nomic-embed-text, threshold 0.5 (v0.2.0) | 0.77 | 17% | 100% |
+| qwen3-embedding:0.6b + query instruction, threshold 0.45 (v0.3.0) | 0.98 | 0% | 100% |
 
-## Testing Scenario 2: Tool Needed
+The v0.2.0 configuration filtered out the relevant document for most Spanish questions, so the model answered that it
+did not know. The threshold was set to 0.45, below the calibrated 0.55, to favour recall. The only missed fact in the
+latest run is a correct answer written in 12-hour format ("6:00 pm" instead of "18"). With 34 questions these numbers
+are indicative, not statistically robust; fact recall and abstention are heuristics, not a substitute for human
+review.
 
-This scenario tests when the AI determines that a specific tool (checkSanctionsList) needs to be executed to fulfill the request.
+## Configuration
 
-### Using HTTP Ingestion + WebSocket Streaming
+| Variable | Default | Used by |
+|---|---|---|
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:29092` | gateway, ai, tool |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` (compose: `host.docker.internal`) | ai, vector |
+| `OLLAMA_CHAT_MODEL` | `gpt-oss:20b` | ai |
+| `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | ai, vector |
+| `QDRANT_HOST` / `QDRANT_GRPC_PORT` / `QDRANT_COLLECTION` | `localhost` / `6334` / `rag_docs_qwen3` | ai, vector |
+| `RAG_SIMILARITY_THRESHOLD` | `0.45` | ai |
+| `RAG_QUERY_PREFIX` | Qwen3-Embedding query instruction | ai |
+| `MCP_BASE_URL` | `http://localhost:8091` | ai, tool |
+| `APP_TOOLS_ALLOWED` | `checkSanctionsList,lookupOrder,launchCampaign` | ai, tool |
+| `APP_CAMPAIGNS_MAX_BUDGET` | `10000` | mcp |
+| `APP_CHAT_MAX_QUERY_LENGTH` | `2000` | gateway |
+| `TRACING_EXPORT_ENABLED` / `OTEL_TRACES_ENDPOINT` | `false` / `http://localhost:4318/v1/traces` | all |
 
-You can trigger the event-driven flow by calling the REST ingest endpoint exposed by `edge-gateway` and subscribing over WebSocket/STOMP for streaming responses.
+## Development
 
-1. Run python3 -m http.server 8000 inside of public folder
+```bash
+./mvnw verify
+```
 
-2. Press Connect (SocketJS) button.
+Runs all tests (Docker is required for the Testcontainers tests). No local Maven installation is needed.
+See [docs/guides/testing.md](docs/guides/testing.md) and [docs/guides/local-setup.md](docs/guides/local-setup.md)
+for running a single service from the IDE against the infrastructure in Docker.
 
-3. Change the query to: "I need to check if customer John Danger is on our sanctions list"
+```
+common/          shared event records, Kafka topics, prompt templates
+edge-gateway/    REST + WebSocket entry point and demo UI
+ai-service/      RAG, LLM orchestration, tool proposals
+tool-service/    tool policy, MCP client, audit
+mcp-server/      MCP server with the business tools
+vector-service/  ingestion and search
+rag-eval/        offline evaluation
+docker/          compose, Prometheus, Tempo, Grafana provisioning
+knowledge-base/  demo documents
+eval/            questions, runner script, reports
+```
 
-4. Press Send Query button.
+## Limitations
 
-5. Observe streaming messages arriving on Stream Log.
+This is a portfolio project, not a production system:
 
-**Expected Result**: The system should return a single response that will show the checkSanctionsList tool was executed with the name "John Danger" and will return a single response indicating that John Danger is on the sanctions list with high confidence.
+- No authentication or authorization on the gateway, the MCP endpoint or the dashboards.
+- One partition per topic and in-memory duplicate detection of tool results in `ai-service`; scaling out would need
+  keyed partitioning and a shared idempotency store.
+- At most one tool call per request; a multi-step agent loop is out of scope.
+- The MCP tools use static JSON data (`mcp-server/src/main/resources/data`).
+- The evaluation set is small and the answer metrics are heuristics.
 
-## Summary
+## License
 
-These examples demonstrate:
-
-1. No Tool Needed: When the AI can answer directly using its knowledge and retrieved context, it sends a response with an empty toolCalls array.
-
-2. Tool Needed: When the AI determines a tool is required:
-
-    * It sends a tool call message to the ai.tool.calls.v1 topic
-    * The Tool Service executes the tool via the MCP Server
-    * The result is sent to ai.tool.results.v1
-    * The AI Service processes the result and sends the final response
-
-The system effectively distinguishes between queries that can be answered directly and those that require external tool execution, demonstrating the event-driven RAG architecture with tool calling capabilities.
+[MIT](LICENSE)

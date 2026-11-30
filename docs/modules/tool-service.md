@@ -1,113 +1,45 @@
-# Tool Service
+# tool-service
 
-## Overview
-The Tool Service is responsible for executing tool calls requested by the AI Service. It listens for tool call requests via Kafka, executes them by calling external services (specifically the MCP Server), and sends the results back via Kafka.
+Port 8082. The only component that executes tools. It sits between the model's tool proposals and the MCP server.
 
-## Key Responsibilities
-• Consume tool call requests from Kafka (`ai.tool.calls.v1`)
-• Execute tool calls by communicating with the MCP Server
-• Send tool results back to Kafka (`ai.tool.results.v1`)
+## Flow
 
-## Architecture
-The service operates using an event-driven architecture:
-1. **Tool Call Reception**: Listens to `ai.tool.calls.v1` for incoming tool call requests
-2. **Tool Execution**: Calls the appropriate endpoint on the MCP Server to execute the requested tool
-3. **Result Publishing**: Sends the tool execution result to `ai.tool.results.v1`
+1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v1`.
+2. `McpToolGateway` finds the tool in the catalog discovered with MCP `tools/list` (cached for 60 s, refreshed when a
+   name is unknown). Clients are initialised lazily, so the service starts before the MCP server.
+3. `ToolPolicy` checks the call:
+   - the tool is in `app.tools.allowed`;
+   - no argument outside the tool's declared properties;
+   - the arguments validate against the JSON schema published by the server (MCP SDK `DefaultJsonSchemaValidator`).
+4. If allowed, the tool is called with MCP `tools/call` inside an `mcp.tool.call` observation (span and timer per
+   tool and outcome). The W3C trace context is forwarded to the server (`McpTracingConfig`).
+5. `ToolAuditLog` writes one `ToolAuditEvent` per call, executed or rejected, as a JSON line on the `tool-audit`
+   logger and on `ai.tool.audit.v1`.
+6. A `ToolResultEvent` (`SUCCESS`, `REJECTED` or `ERROR`, with latency) is published on `ai.tool.results.v1`.
+
+Transport errors are reported without internal details (only the exception type).
 
 ## Configuration
-The service is configured using the `application.yml` file:
-```yaml
-server.port: 8082
-spring:
-  kafka:
-    bootstrap-servers: localhost:29092
-    consumer.group-id: tool-service
-    consumer.properties.spring.json.trusted.packages: "*"
-    producer.value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
-management.endpoints.web.exposure.include: health,info,prometheus
-mcp:
-  base-url: http://localhost:8091
-```
 
-## Dependencies
-- Spring Boot
-- Spring WebFlux
-- Spring Kafka
-- Micrometer (Prometheus)
-- Jackson (JSON processing)
-- Common (internal module with shared classes)
+| Property | Default |
+|---|---|
+| `spring.ai.mcp.client.streamable-http.connections.business-tools.url` | `${MCP_BASE_URL:http://localhost:8091}` |
+| `spring.ai.mcp.client.request-timeout` | `30s` |
+| `app.mcp.catalog-ttl` | `60s` |
+| `app.tools.allowed` | `${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}` |
 
-## Main Components
+## Audit record
 
-### ToolCallConsumer.java
-Handles incoming tool call requests from Kafka with enhanced result structure:
-- Listens to `ai.tool.calls.v1`
-- Extracts tool name and arguments from the request
-- Calls the MCP Server to execute the tool
-- **Enhanced result structure**: Includes original arguments along with results for better traceability
-- Sends comprehensive result to `ai.tool.results.v1`
-
-### ToolServiceConfig.java
-Configures the WebClient bean for communicating with the MCP Server.
-
-### ToolKafkaConfig.java
-Configures the message converter for Kafka messages with enhanced serialization.
-
-### ToolServiceApplication.java
-Main application class that bootstraps the Spring Boot application.
-
-## Example Flow
-1. AI Service detects a tool call is needed and sends a request to `ai.tool.calls.v1`
-2. Tool Service receives the request and extracts:
-   - `requestId`: The ID of the original request
-   - `tool`: The name of the tool to call
-   - `args`: Arguments for the tool
-3. Tool Service calls the MCP Server at `http://localhost:8091/mcp/tools/{tool}` with the arguments
-4. MCP Server executes the tool and returns the result
-5. Tool Service sends enhanced result to `ai.tool.results.v1` with:
-   - Original `requestId`
-   - Tool name
-   - **Original arguments** (for traceability)
-   - Tool execution result
-
-## Enhanced Features
-
-### Improved Result Structure
-**New in v0.2.0**: Tool results now include both original arguments and execution results:
-
-**Previous result format**:
 ```json
-{
-  "requestId": "demo-1",
-  "tool": "checkSanctionsList",
-  "result": {"match": true, "score": 0.95, "rule": "contains"}
-}
+{"timestamp":"2026-11-30T12:26:45.343Z","requestId":"gov21094","userId":"u1","sessionId":"s1",
+ "traceId":"099a91c48f74992b91b9e45c952ac297","tool":"checkSanctionsList","arguments":{"name":"John Danger"},
+ "decision":"allowed","status":"SUCCESS",
+ "result":{"name":"John Danger","match":true,"score":1.0,"rule":"exact","matchedEntry":"john danger"},
+ "error":null,"latencyMs":55}
 ```
 
-**Enhanced result format**:
-```json
-{
-  "requestId": "demo-1",
-  "tool": "checkSanctionsList",
-  "args": {"name": "John Danger"},
-  "result": {"match": true, "score": 0.95, "rule": "contains"}
-}
-```
+Decisions: `allowed`, `unknown_tool`, `not_allowlisted`, `unexpected_arguments`, `schema_violation`.
 
-This enhancement provides better traceability and allows the AI Service to generate more context-aware responses.
+## Metrics
 
-### Error Handling
-- **Robust WebClient integration**: Handles MCP Server connectivity issues gracefully
-- **Request validation**: Validates tool call format before processing
-- **Comprehensive logging**: Detailed logging for debugging and monitoring
-
-## Integration with Other Services
-The Tool Service integrates with:
-- **AI Service**: Receives tool calls and sends results via Kafka
-- **MCP Server**: Executes tools via HTTP REST API
-- **Kafka**: Message broker for event-driven communication
-
-## Monitoring and Observability
-- **Health endpoints**: `/actuator/health` for service health checks
-- **Prometheus metrics**: `/actuator/prometheus` for metrics collection
-- **Kafka consumer metrics**: Monitoring of message processing performance
+`tool_calls_total{tool,status}`, `mcp_tool_call_seconds{tool,outcome}`, Kafka listener/template timers.

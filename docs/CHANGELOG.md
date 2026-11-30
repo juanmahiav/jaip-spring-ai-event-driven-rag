@@ -5,6 +5,72 @@ All notable changes to the Spring AI Event-Driven RAG project will be documented
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-30
+
+### Added
+- **Model Context Protocol**: `mcp-server` is now a real MCP server (Spring AI MCP server starter, `@McpTool`,
+  streamable HTTP at `/mcp`) with tool annotations. `tool-service` discovers tools with `tools/list` and executes
+  them with `tools/call` using the Spring AI MCP client; `ai-service` builds the tool list offered to the model from
+  the MCP server instead of a hand-written prompt.
+- **Governance**: tool allowlist (`APP_TOOLS_ALLOWED`) enforced when offering tools to the model and again before
+  execution; argument validation against the published JSON schema; rejection of undeclared arguments; structured
+  audit record per tool call (`tool-audit` log and `ai.tool.audit.v1`) with trace id.
+- **Second model pass** to write the answer after a tool call (deterministic template kept for sanctions).
+- **Citations**: final answers include the ids of the retrieved documents; `vector-service` keeps a stable
+  `source_id` per document and upserts are idempotent.
+- **Observability**: actuator and Prometheus metrics in every service, Grafana provisioned with datasources and the
+  *Event-driven RAG* dashboard, distributed tracing with Micrometer Tracing + OpenTelemetry exported to Tempo across
+  Kafka and MCP, custom metrics (`tool_calls_total`, `mcp_tool_call_seconds`, `ai_chat_requests_total`).
+- **One-command stack**: a multi-stage Dockerfile per service, all services in `docker/compose.yml` with
+  healthchecks, environment-based configuration (`docker/.env.example`), demo knowledge base loaded by `kb-seed`,
+  demo UI served by `edge-gateway`.
+- **Tests**: 55 tests, including Testcontainers integration tests with Kafka and Qdrant; the LLM is a scripted test
+  double.
+- **RAG evaluation**: `rag-eval` module, 34 labelled questions in English and Spanish, embedding model comparison,
+  threshold calibration and answer scoring (`eval/run-eval.sh`, reports in `eval/reports/`).
+- **CI**: GitHub Actions build and test on every pull request.
+- Maven Wrapper (Maven 3.9.16).
+
+### Changed
+- Spring Boot 3.5.4 → 4.2.0, Spring AI 1.0.x → 2.1.0, Jackson 2 → 3, Spring Kafka 4.2, Kafka 4.4, Qdrant 1.18,
+  Prometheus 3.16, Grafana 13.3.
+- `ai-service` uses Spring AI `ChatClient` and `OllamaChatModel` (streaming) instead of a hand-written Ollama HTTP
+  client.
+- Default embedding model `nomic-embed-text` → `qwen3-embedding:0.6b` with its query instruction, and similarity
+  threshold 0.5 → 0.45, based on the evaluation (answer fact recall 0.77 → 0.98; Spanish retrieval Hit@1 0.56 → 1.00).
+  Default chat model `gpt-oss:120b-cloud` → `gpt-oss:20b` (local); Ollama Cloud remains an option.
+- Tool calls and results are typed events (`ToolCallEvent`, `ToolResultEvent`) that carry user, session, question and
+  sources; `ai-service` no longer keeps per-request context in memory.
+- Kafka consumers use typed JSON with explicit type mappings and `ErrorHandlingDeserializer`.
+- Streamed text is sent as deltas in chunks of about 64 characters (previously the whole text so far, per token).
+- Sanctions screening matches normalised full names or name tokens instead of substrings.
+- `POST /api/chat` returns 202, validates the query length and returns 503 when Kafka is unavailable.
+- Prompts moved to `common` (`PromptTemplates`, versioned).
+- Documentation rewritten; `docs/guides/local_seup.md` renamed to `local-setup.md`.
+
+### Fixed
+- The keyword fallback ran for every answer without a tool call: a question containing "campaign" or "marketing"
+  launched a campaign with a budget of 500 and discarded the model's answer.
+- Tool-call arguments returned by Ollama as JSON objects were discarded, so the keyword fallback chose the tool.
+- An empty or partial name (e.g. "jane") was reported as a sanctions match.
+- `tool-service` ignored `mcp.base-url` and called a hard-coded `http://localhost:8091`.
+- Prometheus scraped Docker names while services ran on the host, without the `/actuator/prometheus` path; three
+  services had no actuator; `edge-gateway` and `mcp-server` were not scraped.
+- The `mcp-server` Dockerfile was named `compose.yml` and exposed 8081 instead of 8091.
+- `ai-service` and `vector-service` could race to create the Qdrant collection at startup.
+- Tool results could be routed to another session (`session-1`) when the in-memory context was lost.
+
+### Removed
+- `CustomOllamaService`, `CustomChatModelAdapter`, `ToolParsing` and the keyword-based tool selection.
+- REST endpoint `POST /mcp/tools/{tool}` (replaced by MCP).
+- Lombok dependencies that were still declared (the 0.2.0 notes said they had been removed).
+- Manual topic creation steps and the six-terminal startup from the README.
+
+### Security
+- No `spring.json.trusted.packages: "*"`; only `com.beanvisionary.common` is trusted.
+- `mcp-server` no longer returns raw exception messages; the misplaced `error.include-stacktrace` block was removed.
+- WebSocket origins are configured explicitly (previously `*`); compose ports are bound to `127.0.0.1`.
+
 ## [0.2.0] - 2025-10-06
 
 ### Added
@@ -172,31 +238,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Planned
-- Enhanced streaming performance optimizations
-- Additional tool implementations
-- Improved monitoring and alerting
-- Advanced RAG techniques
-- Multi-tenant support
-- Authentication and authorization
-- Production deployment guides
+- Authentication for the gateway and the MCP endpoint
+- Partitioned topics and a shared idempotency store to scale `ai-service` horizontally
+- Multi-step tool use (agent loop) with per-step policy checks
+- Document prefixes for embedding models that need them (nomic, EmbeddingGemma)
 
 ---
 
 ## Version Comparison
 
-| Feature | v0.1.0 | v0.2.0 |
-|---------|--------|--------|
-| **Streaming** | ❌ | ✅ Real-time streaming |
-| **Edge Gateway** | ❌ | ✅ HTTP/WebSocket API |
-| **Tool Result Quality** | Basic | ✅ Confidence scoring |
-| **Error Handling** | Basic | ✅ Enhanced with fallbacks |
-| **Documentation** | Basic | ✅ Comprehensive |
-| **Model Support** | Local only | ✅ Local + Cloud |
-| **WebSocket Support** | ❌ | ✅ Native + SockJS |
-| **CORS Support** | ❌ | ✅ Full configuration |
-| **Code Quality** | Lombok | ✅ Standard Java |
+| Feature | v0.1.0 | v0.2.0 | v0.3.0 |
+|---------|--------|--------|--------|
+| **Streaming** | ❌ | ✅ Real-time streaming | Spring AI ChatClient |
+| **Edge Gateway** | ❌ | ✅ HTTP/WebSocket API | ✅ + input limits, UI served |
+| **Tool Result Quality** | Basic | ✅ Confidence scoring | MCP tools/call, policy, audit |
+| **Error Handling** | Basic | ✅ Enhanced with fallbacks | Typed events, ErrorHandlingDeserializer |
+| **Documentation** | Basic | ✅ Comprehensive | ✅ Rewritten for 0.3.0 |
+| **Model Support** | Local only | ✅ Local + Cloud | ✅ Local + Cloud, configurable |
+| **WebSocket Support** | ❌ | ✅ Native + SockJS | ✅ Explicit origins |
+| **CORS Support** | ❌ | ✅ Full configuration | ✅ |
+| **Code Quality** | Lombok | ✅ Standard Java | 55 tests, CI |
+| **MCP** | ❌ | REST endpoint | ✅ Real MCP server and client |
+| **Observability** | Metrics only | Metrics only | ✅ Metrics, dashboard, traces |
+| **RAG evaluation** | ❌ | ❌ | ✅ |
 
 ## Migration Guide
+
+### From v0.2.0 to v0.3.0
+
+1. Start the whole stack with `docker compose -f docker/compose.yml up -d --build`; topics are created automatically.
+2. Pull `qwen3-embedding:0.6b` (new default) or set `OLLAMA_EMBEDDING_MODEL`, `QDRANT_COLLECTION` and
+   `RAG_QUERY_PREFIX` for another model. Documents are re-indexed into `rag_docs_qwen3` by `kb-seed`.
+3. Spring AI property names changed: `spring.ai.ollama.chat.options.model` → `spring.ai.ollama.chat.model`,
+   `spring.ai.ollama.embedding.options.model` → `spring.ai.ollama.embedding.model`.
+4. Clients calling `POST /mcp/tools/{tool}` must use an MCP client against `/mcp`.
+5. `POST /api/chat` returns 202 (was 200). Partial WebSocket messages now contain only the new text.
 
 ### From v0.1.0 to v0.2.0
 
