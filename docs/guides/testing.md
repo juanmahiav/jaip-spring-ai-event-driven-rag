@@ -12,14 +12,15 @@ deterministic hashing model.
 
 | Module | Tests | Kind |
 |---|---|---|
-| ai-service | `AiServiceIntegrationTest` | Testcontainers Kafka + Qdrant: RAG answer with citations, tool call published (not executed) with the MCP tool definitions passed to the model, deterministic sanctions verdict, second model pass, model outage |
-| ai-service | `ToolAnswerComposerTest`, `RetrievedContextTest` | unit |
-| tool-service | `ToolServiceIntegrationTest` | Testcontainers Kafka: tool executed and audited (with trace id), tool outside the allowlist rejected and audited |
-| tool-service | `ToolPolicyTest`, `ToolExecutorTest` | unit: allowlist, undeclared arguments, schema violations, error handling |
+| ai-service | `AiServiceIntegrationTest` | Testcontainers Kafka + Qdrant: RAG answer with citations, tool call published (not executed) with the MCP tool definitions passed to the model, null optional arguments, deterministic sanctions verdict, second model pass, a retried request answered once, model outage |
+| ai-service | `ToolAnswerComposerTest`, `ToolResultListenerTest`, `RetrievedContextTest` | unit: fail-closed sanctions verdicts, redelivery after a failed publication |
+| tool-service | `ToolServiceIntegrationTest` | Testcontainers Kafka: tool executed and audited (with trace id), redelivered call not executed twice, tool outside the allowlist rejected and audited |
+| tool-service | `ToolPolicyTest`, `ToolExecutorTest`, `McpToolGatewayTest` | unit: allowlist (empty = none), undeclared arguments, schema violations, null arguments, idempotent replay, MCP outage vs unknown tool |
 | mcp-server | `McpProtocolTest` | MCP Java SDK client against the running server: `initialize`, `tools/list` (schemas and annotations), `tools/call`, tool errors |
 | mcp-server | `BusinessToolsTest`, `SanctionsScreeningTest` | unit |
 | vector-service | `VectorServiceIntegrationTest` | Testcontainers Qdrant: idempotent upsert by source id, search returns source ids |
-| edge-gateway | `ChatIngestControllerTest` | unit: validation, session sanitising, Kafka unavailable |
+| edge-gateway | `ChatIngestControllerTest`, `CorsTest` | validation, session sanitising, unconfirmed vs failed sends, CORS preflight (MockMvc) |
+| common | `ToolCallEventTest` | unit: null argument values |
 | rag-eval | `MetricsTest` | unit: retrieval and answer metrics, dataset integrity |
 
 Test doubles: [`ScriptedChatModel`](../../ai-service/src/test/java/com/beanvisionary/ai/support/ScriptedChatModel.java)
@@ -56,7 +57,7 @@ the metrics, a report can be regenerated from the raw results of a run without c
 java -jar rag-eval/target/rag-eval-0.3.0.jar --eval.render-from=eval/reports/rag-eval-20261130-0723.json --eval.render-to=eval/reports/latest.md
 ```
 
- `EVAL_ANSWER_VARIANT` and `EVAL_ANSWER_THRESHOLD` evaluate
+`EVAL_ANSWER_VARIANT` and `EVAL_ANSWER_THRESHOLD` evaluate
 answers with another embedding configuration, e.g. the v0.2.0 baseline:
 
 ```bash

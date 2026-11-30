@@ -4,10 +4,12 @@ Port 8082. The only component that executes tools. It sits between the model's t
 
 ## Flow
 
-1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`.
+1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`. If the tool already ran for this
+   `requestId`, `ExecutionLedger` replays the recorded result (audited as `duplicate`) instead of running it again.
 2. `McpToolGateway` finds the tool in the catalog discovered with MCP `tools/list` (cached for 60 s, refreshed when a
-   name is unknown). Clients are initialised lazily, so the service starts before the MCP server.
-3. `ToolPolicy` checks the call:
+   name is unknown). Clients are initialised lazily, so the service starts before the MCP server. If discovery fails,
+   the call is answered as an error and audited as `tool_server_unavailable`, not as an unknown tool.
+3. Arguments with a `null` value are treated as omitted, then `ToolPolicy` checks the call:
    - the tool is in `app.tools.allowed`;
    - no argument outside the tool's declared properties;
    - the arguments validate against the JSON schema published by the server (MCP SDK `DefaultJsonSchemaValidator`).
@@ -15,7 +17,12 @@ Port 8082. The only component that executes tools. It sits between the model's t
    tool and outcome). The W3C trace context is forwarded to the server (`McpTracingConfig`).
 5. `ToolAuditLog` writes one `ToolAuditEvent` per call, executed or rejected, as a JSON line on the `tool-audit`
    logger and on `ai.tool.audit.v1`.
-6. A `ToolResultEvent` (`SUCCESS`, `REJECTED` or `ERROR`, with latency) is published on `ai.tool.results.v2`.
+6. A `ToolResultEvent` (`SUCCESS`, `REJECTED` or `ERROR`, with latency) is published on `ai.tool.results.v2`, and
+   the listener waits for the acknowledgement (redelivery on failure; the ledger prevents a second execution).
+
+Every call that reached the MCP server is recorded in the ledger for `app.tools.idempotency-ttl` (24 h), even when it
+failed, because a timed-out call may have run. The ledger is in memory: it is lost on restart and not shared between
+instances.
 
 Transport errors are reported without internal details (only the exception type).
 
@@ -26,7 +33,9 @@ Transport errors are reported without internal details (only the exception type)
 | `spring.ai.mcp.client.streamable-http.connections.business-tools.url` | `${MCP_BASE_URL:http://localhost:8091}` |
 | `spring.ai.mcp.client.request-timeout` | `30s` |
 | `app.mcp.catalog-ttl` | `60s` |
-| `app.tools.allowed` | `${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}` |
+| `app.tools.allowed` | `${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}` (empty = no tools) |
+| `app.tools.idempotency-ttl` | `24h` |
+| `app.kafka.publish-timeout` | `10s` |
 
 ## Audit record
 
@@ -38,7 +47,8 @@ Transport errors are reported without internal details (only the exception type)
  "error":null,"latencyMs":55}
 ```
 
-Decisions: `allowed`, `unknown_tool`, `not_allowlisted`, `unexpected_arguments`, `schema_violation`.
+Decisions: `allowed`, `unknown_tool`, `not_allowlisted`, `unexpected_arguments`, `schema_violation`, and two that are
+not policy rejections: `tool_server_unavailable` (discovery failed) and `duplicate` (result replayed).
 
 ## Metrics
 

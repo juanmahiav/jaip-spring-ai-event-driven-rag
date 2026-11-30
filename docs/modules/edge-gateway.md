@@ -15,7 +15,11 @@ the browser over STOMP/WebSocket. It also serves the demo UI at `/`.
 |---|---|---|
 | 202 | `QUEUED` | published on `ai.requests.v1` |
 | 400 | `REJECTED_EMPTY_QUERY` / `REJECTED_QUERY_TOO_LONG` | empty query or longer than `APP_CHAT_MAX_QUERY_LENGTH` (2000) |
-| 503 | `UNAVAILABLE` | Kafka did not acknowledge within 5 s |
+| 503 | `UNAVAILABLE` | Kafka rejected the record |
+| 504 | `UNCONFIRMED` | no acknowledgement within 5 s; the request may still be processed |
+
+Retrying with the same `requestId` is safe in every case: ai-service ignores a request it already answered and
+tool-service runs a tool at most once per request.
 
 The response includes `subscription`, the WebSocket topic `/topic/replies.{sessionId}`. Session and request ids must
 match `[a-zA-Z0-9_-]{1,64}`; invalid session ids fall back to `default`.
@@ -26,5 +30,5 @@ STOMP endpoints `/ws` and `/ws-sockjs` (SockJS). `ResponseConsumer` forwards eve
 `ai.responses.v1` to the session topic. Partial chunks start with `[partial]` and contain only new text; the final
 message has the full answer, `toolCalls` and `citations`.
 
-Same-origin connections are always allowed; other origins must be listed in `APP_CORS_ALLOWED_ORIGINS` (also used for
-CORS on `/api/**`). No wildcards.
+Same-origin connections are always allowed; other origins must be listed in `APP_CORS_ALLOWED_ORIGINS`, which is also
+registered as the CORS configuration of `/api/**` in Spring MVC (`CorsConfig`). No wildcards.

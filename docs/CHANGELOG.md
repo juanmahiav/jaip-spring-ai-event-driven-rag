@@ -15,7 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Governance**: tool allowlist (`APP_TOOLS_ALLOWED`) enforced when offering tools to the model and again before
   execution; argument validation against the published JSON schema; rejection of undeclared arguments; structured
   audit record per tool call (`tool-audit` log and `ai.tool.audit.v1`) with trace id.
-- **Second model pass** to write the answer after a tool call (deterministic template kept for sanctions).
+- **Second model pass** to write the answer after a tool call (deterministic template kept for sanctions; it fails
+  closed: only an explicit `match: false` clears a transaction, anything else is inconclusive).
+- **Delivery guarantees**: final answers and tool calls wait for the Kafka acknowledgement and are redelivered on
+  failure; ai-service ignores requests it already answered and tool-service runs a tool at most once per request
+  (audited as `duplicate` on replay). `POST /api/chat` answers `504 UNCONFIRMED` when the broker did not acknowledge in
+  time, so clients can retry with the same `requestId`.
+- `docker/check-compose-env.py` (run in CI) checks that compose passes every setting the services read.
 - **Citations**: final answers include the ids of the retrieved documents; `vector-service` keeps a stable
   `source_id` per document and upserts are idempotent.
 - **Observability**: actuator and Prometheus metrics in every service, Grafana provisioned with datasources and the
@@ -24,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One-command stack**: a multi-stage Dockerfile per service, all services in `docker/compose.yml` with
   healthchecks, environment-based configuration (`docker/.env.example`), demo knowledge base loaded by `kb-seed`,
   demo UI served by `edge-gateway`.
-- **Tests**: 55 tests, including Testcontainers integration tests with Kafka and Qdrant; the LLM is a scripted test
+- **Tests**: 76 tests, including Testcontainers integration tests with Kafka and Qdrant; the LLM is a scripted test
   double.
 - **RAG evaluation**: `rag-eval` module, 34 labelled questions in English and Spanish, embedding model comparison,
   threshold calibration and answer scoring (`eval/run-eval.sh`, reports in `eval/reports/`).
@@ -258,7 +264,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | **Model Support** | Local only | ✅ Local + Cloud | ✅ Local + Cloud, configurable |
 | **WebSocket Support** | ❌ | ✅ Native + SockJS | ✅ Explicit origins |
 | **CORS Support** | ❌ | ✅ Full configuration | ✅ |
-| **Code Quality** | Lombok | ✅ Standard Java | 55 tests, CI |
+| **Code Quality** | Lombok | ✅ Standard Java | 76 tests, CI |
 | **MCP** | ❌ | REST endpoint | ✅ Real MCP server and client |
 | **Observability** | Metrics only | Metrics only | ✅ Metrics, dashboard, traces |
 | **RAG evaluation** | ❌ | ❌ | ✅ |
@@ -282,7 +288,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 3. Spring AI property names changed: `spring.ai.ollama.chat.options.model` → `spring.ai.ollama.chat.model`,
    `spring.ai.ollama.embedding.options.model` → `spring.ai.ollama.embedding.model`.
 4. Clients calling `POST /mcp/tools/{tool}` must use an MCP client against `/mcp`.
-5. `POST /api/chat` returns 202 (was 200). Partial WebSocket messages now contain only the new text.
+5. `POST /api/chat` returns 202 (was 200), 400 for invalid queries, 503 when Kafka rejected the request and 504
+   `UNCONFIRMED` when the acknowledgement did not arrive in time. Partial WebSocket messages now contain only the new
+   text.
 
 ### From v0.1.0 to v0.2.0
 

@@ -30,7 +30,7 @@ by an allowlist, schema validation and an audit trail.
   through Kafka, the LLM, the vector store and the MCP server.
 - **Evaluation.** A labelled question set (English and Spanish) and an evaluation module that compares embedding
   models and scores answers. It is how the default embedding model and similarity threshold were chosen.
-- **Quality.** 55 tests, including Testcontainers integration tests with real Kafka and Qdrant and a scripted test
+- **Quality.** 76 tests, including Testcontainers integration tests with real Kafka and Qdrant and a scripted test
   double instead of the LLM, run by GitHub Actions on every pull request.
 
 ## Architecture
@@ -199,8 +199,11 @@ pointed at `http://localhost:8091/mcp` (transport: streamable HTTP).
 | Tools are never executed by `ai-service` (`spring.ai.chat.client.tool-calling.enabled=false`, definition-only callbacks) | `ai-service` |
 | Allowlist enforced again, undeclared arguments rejected, arguments validated against the tool's JSON schema | `tool-service` – `ToolPolicy` |
 | Domain rules (name length, order id format, maximum campaign budget) | `mcp-server` |
+| A tool runs at most once per request: a redelivered or retried call gets the recorded result instead of a second execution | `tool-service` – `ExecutionLedger` |
+| An unreachable MCP server is reported as an outage, not as an unknown tool | `tool-service` – `McpToolGateway` |
 | Audit record per tool call: request, user, session, trace id, tool, arguments, policy decision, status, result, latency, timestamp | `tool-service` – log `tool-audit` and topic `ai.tool.audit.v1` |
-| Compliance verdicts are rendered from a template, never paraphrased by the model | `ai-service` – `ToolAnswerComposer` |
+| Compliance verdicts are rendered from a template, never paraphrased by the model, and fail closed: only an explicit `match: false` clears a transaction; a missing or malformed result, or a failed check, says not to proceed | `ai-service` – `ToolAnswerComposer` |
+| Final answers and tool calls are marked done only after Kafka acknowledged them; a client can retry with the same `requestId` (e.g. after `504 UNCONFIRMED`) without a duplicate answer or execution | `ai-service`, `edge-gateway` |
 | Answers cite the retrieved documents | `ChatResponse.citations` |
 | Prompts versioned with the code and shared with the evaluation | `common` – `PromptTemplates` |
 | Typed Kafka events with explicit type mappings; only `com.beanvisionary.common` is trusted | all Kafka consumers |
@@ -256,6 +259,12 @@ review.
 | `APP_CAMPAIGNS_MAX_BUDGET` | `10000` | mcp |
 | `APP_CHAT_MAX_QUERY_LENGTH` | `2000` | gateway |
 | `TRACING_EXPORT_ENABLED` / `OTEL_TRACES_ENDPOINT` | `false` / `http://localhost:4318/v1/traces` | all |
+| `TRACING_SAMPLING_PROBABILITY` / `OLLAMA_READ_TIMEOUT` | `1.0` / `5m` | all / ai, vector |
+| `APP_CORS_ALLOWED_ORIGINS` | `http://localhost:8000,http://127.0.0.1:8000` | gateway |
+
+Set them in `docker/.env`. `docker/compose.yml` passes every one of them to the containers (CI checks it with
+`docker/check-compose-env.py`); optional settings are passed only when set, so an explicitly empty value such as
+`RAG_QUERY_PREFIX=""` reaches the service, and an empty `APP_TOOLS_ALLOWED` allows no tools.
 
 ## Development
 
@@ -285,8 +294,9 @@ eval/            questions, runner script, reports
 This is a portfolio project, not a production system:
 
 - No authentication or authorization on the gateway, the MCP endpoint or the dashboards.
-- One partition per topic and in-memory duplicate detection of tool results in `ai-service`; scaling out would need
-  keyed partitioning and a shared idempotency store.
+- One partition per topic, and the idempotency registries (processed requests in `ai-service`, executed tools in
+  `tool-service`) are in memory: they are lost on restart and not shared. Scaling out would need keyed partitioning
+  and a persistent idempotency store, or an idempotency key honoured by the tool server.
 - At most one tool call per request; a multi-step agent loop is out of scope.
 - The MCP tools use static JSON data (`mcp-server/src/main/resources/data`).
 - The evaluation set is small and the answer metrics are heuristics.

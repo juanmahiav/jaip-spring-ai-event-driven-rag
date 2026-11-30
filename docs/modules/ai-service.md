@@ -23,7 +23,12 @@ tools itself.
    - `checkSanctionsList`: fixed template, the model is not involved;
    - other successful tools: second model pass with `PromptTemplates.TOOL_ANSWER_*` and no tools;
    - rejected or failed calls: plain explanation.
-   Duplicate results for the same request are ignored for one hour.
+   The sanctions verdict fails closed: only `match: false` clears a transaction; a missing or malformed result is
+   reported as inconclusive and a failed check as not completed.
+8. Final answers and tool calls wait for the Kafka acknowledgement (`app.kafka.publish-timeout`); if it does not
+   arrive the listener fails and the record is redelivered. Requests and tool results are marked as processed
+   (`ProcessedRequests`, one hour) only after that acknowledgement, so redeliveries and client retries with the same
+   `requestId` are ignored once answered, and failed attempts are retried.
 
 ## Configuration
 
