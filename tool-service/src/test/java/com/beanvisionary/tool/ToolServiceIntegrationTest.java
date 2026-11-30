@@ -35,6 +35,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -80,6 +82,24 @@ class ToolServiceIntegrationTest {
     }
 
     @Test
+    void aRedeliveredCallIsNotExecutedTwice() {
+        when(gateway.find("lookupOrder")).thenReturn(Optional.of(new McpToolGateway.DiscoveredTool(
+                Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER), mock(McpSyncClient.class))));
+        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+                .addTextContent("{\"orderId\":\"B7788\",\"found\":true}").isError(false).build());
+        String requestId = publish("lookupOrder", Map.of("orderId", "B7788"));
+        awaitRecord(KafkaTopics.AI_TOOL_RESULTS, ToolResultEvent.class, requestId);
+        kafkaTemplate.send(KafkaTopics.AI_TOOL_CALLS, requestId, new ToolCallEvent(requestId, "u-it", "s-it",
+                "question", "lookupOrder", Map.of("orderId", "B7788"), List.of(), Instant.now()));
+
+        List<Object> audits = awaitRecords(KafkaTopics.AI_TOOL_AUDIT, requestId, 2);
+
+        assertThat(audits).extracting(a -> ((ToolAuditEvent) a).decision())
+                .containsExactly(ToolPolicy.ALLOWED, ToolPolicy.DUPLICATE);
+        verify(gateway, times(1)).call(any(), anyMap());
+    }
+
+    @Test
     void rejectsToolsOutsideTheAllowlist() {
         when(gateway.find(anyString())).thenReturn(Optional.of(new McpToolGateway.DiscoveredTool(
                 Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN), mock(McpSyncClient.class))));
@@ -98,6 +118,35 @@ class ToolServiceIntegrationTest {
         kafkaTemplate.send(KafkaTopics.AI_TOOL_CALLS, requestId, new ToolCallEvent(requestId, "u-it", "s-it",
                 "question", tool, args, List.of(), Instant.now()));
         return requestId;
+    }
+
+    private List<Object> awaitRecords(String topic, String key, int count) {
+        List<Object> found = new ArrayList<>();
+        try (Consumer<String, Object> consumer = consumer()) {
+            consumer.subscribe(List.of(topic));
+            Instant deadline = Instant.now().plusSeconds(30);
+            while (Instant.now().isBefore(deadline) && found.size() < count) {
+                for (ConsumerRecord<String, Object> record : consumer.poll(Duration.ofMillis(250))) {
+                    if (key.equals(record.key())) {
+                        found.add(record.value());
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    private Consumer<String, Object> consumer() {
+        return new DefaultKafkaConsumerFactory<String, Object>(Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "probe-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, JacksonJsonDeserializer.class,
+                JacksonJsonDeserializer.TRUSTED_PACKAGES, "com.beanvisionary.common",
+                JacksonJsonDeserializer.TYPE_MAPPINGS, "toolresult:com.beanvisionary.common.ToolResultEvent,"
+                        + "toolaudit:com.beanvisionary.common.ToolAuditEvent,toolcall:com.beanvisionary.common.ToolCallEvent"))
+                .createConsumer();
     }
 
     private <T> T awaitRecord(String topic, Class<T> type, String key) {

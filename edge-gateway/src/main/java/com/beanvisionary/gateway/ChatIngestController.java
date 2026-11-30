@@ -16,7 +16,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
@@ -24,6 +26,10 @@ import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
 /**
  * Accepts a chat request, validates it and publishes it on {@value com.beanvisionary.common.KafkaTopics#AI_REQUESTS}.
  * The answer is delivered asynchronously on the WebSocket topic returned in {@code subscription}.
+ * <p>
+ * Retrying with the same {@code requestId} is always safe: ai-service ignores requests it already answered and
+ * tool-service runs a tool at most once per request. That is why a send whose acknowledgement did not arrive in time
+ * is reported as {@code UNCONFIRMED} (504, it may still be delivered) rather than as a failure.
  */
 @RestController
 @RequestMapping("/api/chat")
@@ -69,15 +75,24 @@ public class ChatIngestController {
                 body.metadata() != null ? body.metadata() : Map.of(), Instant.now());
         try {
             kafkaTemplate.send(AI_REQUESTS, requestId, event).get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            logger.error("Could not publish request {}: {}", requestId, e.toString());
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(new IngestResponse(requestId, sessionId, subscription, "UNAVAILABLE"));
+        } catch (TimeoutException e) {
+            logger.warn("Request {} not acknowledged within {}; it may still be delivered", requestId, sendTimeout);
+            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                    .body(new IngestResponse(requestId, sessionId, subscription, "UNCONFIRMED"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return unavailable(requestId, sessionId, subscription, e);
+        } catch (ExecutionException e) {
+            return unavailable(requestId, sessionId, subscription, e);
         }
         return ResponseEntity.accepted().body(new IngestResponse(requestId, sessionId, subscription, "QUEUED"));
+    }
+
+    private static ResponseEntity<IngestResponse> unavailable(String requestId, String sessionId, String subscription,
+                                                              Exception e) {
+        logger.error("Could not publish request {}: {}", requestId, e.toString());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(new IngestResponse(requestId, sessionId, subscription, "UNAVAILABLE"));
     }
 
     private static String sanitize(String sessionId) {

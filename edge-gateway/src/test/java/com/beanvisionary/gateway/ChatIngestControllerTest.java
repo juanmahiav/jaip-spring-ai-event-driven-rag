@@ -61,6 +61,19 @@ class ChatIngestControllerTest {
     }
 
     @Test
+    void unacknowledgedSendsAreReportedAsUnconfirmedWithTheRequestIdToRetry() {
+        ChatIngestController fast = new ChatIngestController(kafka, 50, Duration.ofMillis(50));
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(new CompletableFuture<>());
+
+        ResponseEntity<ChatIngestController.IngestResponse> response = fast.ingest(
+                new ChatIngestController.IngestRequest("req-42", null, "s", "hello", null));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
+        assertThat(response.getBody().status()).isEqualTo("UNCONFIRMED");
+        assertThat(response.getBody().requestId()).isEqualTo("req-42");
+    }
+
+    @Test
     void kafkaFailuresReturnServiceUnavailable() {
         when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.failedFuture(new IllegalStateException("down")));
 

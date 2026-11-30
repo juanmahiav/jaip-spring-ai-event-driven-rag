@@ -7,6 +7,8 @@ import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -26,7 +29,8 @@ class ToolExecutorTest {
     private final McpToolGateway gateway = mock(McpToolGateway.class);
     private final ToolAuditLog audit = mock(ToolAuditLog.class);
     private final ToolPolicy policy = new ToolPolicy(List.of("lookupOrder", "launchCampaign"), Schemas.JSON);
-    private final ToolExecutor executor = new ToolExecutor(gateway, policy, audit, Schemas.JSON);
+    private final ExecutionLedger ledger = new ExecutionLedger(Duration.ofHours(1), Clock.systemUTC());
+    private final ToolExecutor executor = new ToolExecutor(gateway, policy, audit, ledger, Schemas.JSON);
     private final McpToolGateway.DiscoveredTool lookupOrder = new McpToolGateway.DiscoveredTool(
             Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER), mock(McpSyncClient.class));
 
@@ -72,6 +76,22 @@ class ToolExecutorTest {
         assertThat(result.status()).isEqualTo(Status.SUCCESS);
         assertThat(result.result()).containsEntry("orderId", "A1234").containsEntry("found", true);
         verify(audit).record(eq(call), eq(ToolPolicy.ALLOWED), eq(result));
+    }
+
+    @Test
+    void aDuplicateCallForTheSameRequestReplaysTheResultWithoutRunningTheToolAgain() {
+        when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
+        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+                .addTextContent("{\"orderId\":\"A1234\",\"found\":true}").isError(false).build());
+        ToolCallEvent call = call("lookupOrder", Map.of("orderId", "A1234"));
+
+        ToolResultEvent first = executor.execute(call);
+        ToolResultEvent second = executor.execute(call);
+
+        assertThat(second).isEqualTo(first);
+        verify(gateway, times(1)).call(any(), anyMap());
+        verify(audit).record(eq(call), eq(ToolPolicy.ALLOWED), eq(first));
+        verify(audit).record(eq(call), eq(ToolPolicy.DUPLICATE), eq(first));
     }
 
     @Test

@@ -77,8 +77,14 @@ app:
     similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.45}
     # Query instruction recommended by the Qwen3-Embedding model card; set RAG_QUERY_PREFIX="" for other models.
     query-prefix: "${RAG_QUERY_PREFIX:Instruct: Given a customer question, retrieve the company document that answers it\nQuery: }"
+  kafka:
+    # Final answers and tool calls wait this long for the broker acknowledgement before the listener fails and the
+    # input record is redelivered.
+    publish-timeout: 10s
+  dedup:
+    # How long processed requestIds are remembered (duplicate requests and redelivered tool results are ignored).
+    ttl: 1h
   tools:
-    dedup-ttl: 1h
     # Only these MCP tools are offered to the model (tool-service enforces the same allowlist before executing).
     allowed: ${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}
 

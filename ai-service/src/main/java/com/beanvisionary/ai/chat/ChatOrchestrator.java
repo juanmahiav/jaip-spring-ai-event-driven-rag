@@ -45,12 +45,15 @@ public class ChatOrchestrator {
     private final Duration timeout;
     private final MeterRegistry meters;
     private final int partialChunkChars;
+    private final ProcessedRequests processed;
 
     public ChatOrchestrator(ChatClient chatClient, RetrievalService retrieval, McpToolDefinitions toolDefinitions,
                             ResponsePublisher publisher, JsonMapper jsonMapper, MeterRegistry meters,
+                            ProcessedRequests processed,
                             @Value("${app.chat.timeout:5m}") Duration timeout,
                             @Value("${app.chat.partial-chunk-chars:64}") int partialChunkChars) {
         this.meters = meters;
+        this.processed = processed;
         this.partialChunkChars = partialChunkChars;
         this.chatClient = chatClient;
         this.retrieval = retrieval;
@@ -66,7 +69,17 @@ public class ChatOrchestrator {
         handle(request);
     }
 
+    /**
+     * A request is marked as processed only after its final answer or tool call was acknowledged by Kafka, so a
+     * client retry with the same requestId (or a redelivery) neither streams the answer again nor proposes the tool
+     * call twice. Failures leave it eligible for retry.
+     */
     void handle(ChatRequest request) {
+        String key = "request:" + request.requestId();
+        if (processed.isDone(key)) {
+            log.info("Ignoring duplicate chat request {}", request.requestId());
+            return;
+        }
         RetrievedContext context = retrieval.retrieve(request.query());
         List<ToolCallback> tools = toolDefinitions.definitions();
 
@@ -95,19 +108,21 @@ public class ChatOrchestrator {
         }
 
         if (toolCalls.isEmpty()) {
-            count("answered");
             publisher.answer(request.requestId(), request.userId(), request.sessionId(), answer.toString().trim(),
                     List.of(), context.sourceIds());
+            processed.markDone(key);
+            count("answered");
             return;
         }
         if (toolCalls.size() > 1) {
             log.warn("Model proposed {} tool calls for request {}; only the first is executed",
                     toolCalls.size(), request.requestId());
         }
-        count("tool_call");
         AssistantMessage.ToolCall call = toolCalls.getFirst();
         publisher.toolCall(new ToolCallEvent(request.requestId(), request.userId(), request.sessionId(),
                 request.query(), call.name(), parseArguments(call.arguments()), context.sourceIds(), Instant.now()));
+        processed.markDone(key);
+        count("tool_call");
         log.info("Request {} -> tool call {}", request.requestId(), call.name());
     }
 

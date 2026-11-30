@@ -30,6 +30,8 @@ public class ToolPolicy {
     public static final String NOT_ALLOWLISTED = "not_allowlisted";
     public static final String UNEXPECTED_ARGUMENTS = "unexpected_arguments";
     public static final String SCHEMA_VIOLATION = "schema_violation";
+    /** Not a policy decision: the call was already executed for this request and its result is replayed. */
+    public static final String DUPLICATE = "duplicate";
 
     private final Set<String> allowed;
     private final JsonSchemaValidator validator;

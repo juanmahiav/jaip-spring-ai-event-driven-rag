@@ -4,24 +4,19 @@ import com.beanvisionary.common.ToolCall;
 import com.beanvisionary.common.ToolResultEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static com.beanvisionary.common.KafkaTopics.AI_TOOL_RESULTS;
 
 /**
  * Consumes tool results and publishes the final answer.
  * <p>
- * All the context needed (user, session, question, sources) travels in the event, so no per-request state is kept
- * here except a short-lived set of handled request ids that makes redelivered results idempotent.
+ * All the context needed (user, session, question, sources) travels in the event. A result is marked as handled only
+ * after Kafka acknowledged the final answer: if publishing fails the listener throws, the record is redelivered and
+ * the answer is published again, while a redelivery after success is ignored.
  */
 @Service
 public class ToolResultListener {
@@ -30,31 +25,29 @@ public class ToolResultListener {
 
     private final ToolAnswerComposer composer;
     private final ResponsePublisher publisher;
-    private final Duration dedupTtl;
-    private final Map<String, Instant> handled = new ConcurrentHashMap<>();
+    private final ProcessedRequests processed;
 
-    public ToolResultListener(ToolAnswerComposer composer, ResponsePublisher publisher,
-                              @Value("${app.tools.dedup-ttl:1h}") Duration dedupTtl) {
+    public ToolResultListener(ToolAnswerComposer composer, ResponsePublisher publisher, ProcessedRequests processed) {
         this.composer = composer;
         this.publisher = publisher;
-        this.dedupTtl = dedupTtl;
+        this.processed = processed;
     }
 
     @KafkaListener(topics = AI_TOOL_RESULTS, groupId = "ai-service")
     public void onToolResult(ToolResultEvent result) {
-        if (result.requestId() == null || handled.putIfAbsent(result.requestId(), Instant.now()) != null) {
-            log.info("Ignoring duplicate or invalid tool result for request {}", result.requestId());
+        if (result.requestId() == null) {
+            log.warn("Ignoring tool result without requestId");
+            return;
+        }
+        String key = "result:" + result.requestId();
+        if (processed.isDone(key)) {
+            log.info("Ignoring duplicate tool result for request {}", result.requestId());
             return;
         }
         String answer = composer.compose(result);
         publisher.answer(result.requestId(), result.userId(), result.sessionId(), answer,
                 List.of(new ToolCall(result.tool(), result.args())), result.sources());
+        processed.markDone(key);
         log.info("Request {} answered from tool {} ({})", result.requestId(), result.tool(), result.status());
-    }
-
-    @Scheduled(fixedDelayString = "${app.tools.dedup-cleanup-interval:5m}")
-    void evictExpired() {
-        Instant threshold = Instant.now().minus(dedupTtl);
-        handled.values().removeIf(t -> t.isBefore(threshold));
     }
 }

@@ -182,6 +182,23 @@ class AiServiceIntegrationTest {
     }
 
     @Test
+    void aRetriedRequestWithTheSameIdIsAnsweredOnce() {
+        model.streamText("Refunds are possible within 30 days.");
+        String requestId = send("What is the refund policy?");
+
+        try (TopicProbe responses = new TopicProbe(kafka.getBootstrapServers(), KafkaTopics.AI_RESPONSES)) {
+            responses.await(ChatResponse.class, r -> r.requestId().equals(requestId)
+                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(30));
+            send(requestId, "What is the refund policy?");   // client retry, e.g. after a 504 UNCONFIRMED
+
+            List<ChatResponse> finals = responses.all(ChatResponse.class, r -> r.requestId().equals(requestId)
+                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(3));
+            assertThat(finals).hasSize(1);
+        }
+        assertThat(model.prompts()).hasSize(1);
+    }
+
+    @Test
     void modelOutagesProduceAnExplicitAnswer() {
         model.streamError();
         String requestId = send("What is the refund policy?");
@@ -193,7 +210,10 @@ class AiServiceIntegrationTest {
     }
 
     private String send(String query) {
-        String requestId = UUID.randomUUID().toString();
+        return send(UUID.randomUUID().toString(), query);
+    }
+
+    private String send(String requestId, String query) {
         kafkaTemplate.send(KafkaTopics.AI_REQUESTS, requestId,
                 new ChatRequest(requestId, "user-it", "session-it", query, Map.of(), Instant.now()));
         return requestId;

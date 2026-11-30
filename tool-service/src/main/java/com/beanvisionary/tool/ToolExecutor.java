@@ -16,7 +16,8 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
- * Executes a {@link ToolCallEvent}: discovery check, policy check (allowlist and schema), MCP call, audit record.
+ * Executes a {@link ToolCallEvent}: idempotency check, discovery check, policy check (allowlist and schema), MCP
+ * call, audit record.
  */
 @Service
 public class ToolExecutor {
@@ -26,16 +27,24 @@ public class ToolExecutor {
     private final McpToolGateway gateway;
     private final ToolPolicy policy;
     private final ToolAuditLog audit;
+    private final ExecutionLedger ledger;
     private final JsonMapper jsonMapper;
 
-    public ToolExecutor(McpToolGateway gateway, ToolPolicy policy, ToolAuditLog audit, JsonMapper jsonMapper) {
+    public ToolExecutor(McpToolGateway gateway, ToolPolicy policy, ToolAuditLog audit, ExecutionLedger ledger,
+                        JsonMapper jsonMapper) {
         this.gateway = gateway;
         this.policy = policy;
         this.audit = audit;
+        this.ledger = ledger;
         this.jsonMapper = jsonMapper;
     }
 
     public ToolResultEvent execute(ToolCallEvent call) {
+        Optional<ToolResultEvent> previous = ledger.find(call);
+        if (previous.isPresent()) {
+            log.info("Tool {} already executed for request {}; replaying its result", call.tool(), call.requestId());
+            return audited(call, ToolPolicy.DUPLICATE, previous.get());
+        }
         Optional<McpToolGateway.DiscoveredTool> tool = gateway.find(call.tool());
         if (tool.isEmpty()) {
             return audited(call, ToolPolicy.UNKNOWN_TOOL, ToolResultEvent.of(call, Status.REJECTED, null,
@@ -59,6 +68,8 @@ public class ToolExecutor {
             result = ToolResultEvent.of(call, Status.ERROR, null,
                     "the tool server could not be reached (" + e.getClass().getSimpleName() + ")", latencyMs);
         }
+        // Recorded even when the call failed: a timed-out call may have run on the server.
+        ledger.record(call, result);
         return audited(call, ToolPolicy.ALLOWED, result);
     }
 

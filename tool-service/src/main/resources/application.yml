@@ -44,7 +44,12 @@ spring:
 app:
   mcp:
     catalog-ttl: 60s
+  kafka:
+    # Results wait this long for the broker acknowledgement before the call record is redelivered.
+    publish-timeout: 10s
   tools:
+    # A tool runs at most once per requestId within this window; duplicates get the recorded result.
+    idempotency-ttl: 24h
     # Tools the model may execute. A tool published by the MCP server but not listed here is rejected and audited.
     allowed: ${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}
 
