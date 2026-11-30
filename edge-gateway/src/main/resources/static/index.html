@@ -12,6 +12,7 @@
     .partial { color: #555; font-style: italic; }
     .final { color: #0a5; font-weight: 600; }
     .meta { font-size: .7rem; opacity: .65; }
+    .error { color: #b00020; font-weight: 600; }
     label { display:block; margin-top: .75rem; }
     input[type=text] { width: 440px; }
     button { margin-top: 1rem; }
@@ -117,9 +118,18 @@ document.getElementById('sendBtn').addEventListener('click', () => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId, sessionId, query })
-  }).then(r => r.json())
-    .then(r => log('Queued request: ' + r.requestId,'meta'))
-    .catch(e => log('Ingest error: ' + e,'partial'));
+  }).then(async r => {
+      const body = await r.json().catch(() => ({}));
+      if (r.ok) {
+        log('Queued request: ' + body.requestId,'meta');
+      } else if (body.status === 'UNCONFIRMED') {
+        log('Request ' + body.requestId + ' not confirmed by the broker yet (HTTP ' + r.status
+            + '); it may still be answered. Retrying with the same requestId is safe.','error');
+      } else {
+        log('Request rejected (HTTP ' + r.status + '): ' + (body.status || r.statusText),'error');
+      }
+    })
+    .catch(e => log('Ingest error: ' + e,'error'));
 });
 </script>
 </body>
