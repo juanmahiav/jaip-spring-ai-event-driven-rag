@@ -4,6 +4,7 @@ import java.text.Normalizer;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /** Pure metric functions, unit tested in CI. */
@@ -78,15 +79,21 @@ public final class Metrics {
      * Picks the similarity threshold that best separates answerable questions (their relevant document should pass)
      * from unanswerable ones (nothing should pass), among the observed scores.
      *
+     * @param relevantTopScores     score of the first relevant document of each answerable question, or {@code null}
+     *                              when no relevant document was retrieved: such a miss is wrong at every threshold
+     * @param unanswerableTopScores score of the top document of each unanswerable question
      * @return {threshold, accuracy}
      */
     public static double[] bestThreshold(List<Double> relevantTopScores, List<Double> unanswerableTopScores) {
         double bestT = 0;
         double bestAcc = -1;
-        List<Double> candidates = new java.util.ArrayList<>(relevantTopScores);
+        List<Double> candidates = new java.util.ArrayList<>(relevantTopScores.stream().filter(Objects::nonNull).toList());
         candidates.addAll(unanswerableTopScores);
+        if (candidates.isEmpty()) {
+            return new double[]{0, 0};
+        }
         for (double t : candidates) {
-            long ok = relevantTopScores.stream().filter(s -> s >= t).count()
+            long ok = relevantTopScores.stream().filter(s -> s != null && s >= t).count()
                     + unanswerableTopScores.stream().filter(s -> s < t).count();
             double acc = (double) ok / (relevantTopScores.size() + unanswerableTopScores.size());
             if (acc > bestAcc) {

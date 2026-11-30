@@ -50,6 +50,18 @@ class MetricsTest {
     }
 
     @Test
+    void aRetrievalMissIsWrongAtEveryThreshold() {
+        java.util.List<Double> relevant = new java.util.ArrayList<>(List.of(0.81, 0.77));
+        relevant.add(null);   // relevant document not in the top k
+
+        double[] t = Metrics.bestThreshold(relevant, List.of(0.52, 0.48));
+
+        assertThat(t[0]).isEqualTo(0.77);
+        assertThat(t[1]).isEqualTo(0.8);   // 4 of 5: the miss can never be counted as correct
+        assertThat(Metrics.bestThreshold(java.util.Collections.singletonList(null), List.of())[1]).isZero();
+    }
+
+    @Test
     void datasetReferencesOnlyExistingDocuments() {
         Dataset dataset = Dataset.load(Path.of("../knowledge-base/documents.json"), Path.of("../eval/questions.json"),
                 JsonMapper.builder().build());

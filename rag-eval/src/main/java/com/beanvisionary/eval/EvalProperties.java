@@ -13,10 +13,14 @@ import java.util.List;
  * @param qdrantPort Qdrant gRPC port
  * @param variants   embedding configurations to compare
  * @param answers    optional end-to-end answer evaluation with the chat model
+ * @param renderFrom raw results of a previous run ({@code rag-eval-*.json}): only re-render its report, without
+ *                   calling Ollama or Qdrant
+ * @param renderTo   Markdown file written in render mode (default: next to the JSON file)
  */
 @ConfigurationProperties("eval")
 public record EvalProperties(String corpus, String questions, String outputDir, int topK, String qdrantHost,
-                             int qdrantPort, List<Variant> variants, Answers answers) {
+                             int qdrantPort, List<Variant> variants, Answers answers, String renderFrom,
+                             String renderTo) {
 
     /**
      * @param name           label in the report

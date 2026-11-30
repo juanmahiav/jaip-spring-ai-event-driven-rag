@@ -3,21 +3,22 @@
 Run: 2026-11-30 07:23 EST  
 Model runtime: Ollama 0.40.18  
 Vector store: Qdrant (one collection per variant)  
+Re-rendered: 2026-11-30 from `rag-eval-20261130-0723.json` with the current metrics  
 Corpus: 14 documents (`knowledge-base/documents.json`)  
 Questions: 34 (`eval/questions.json`): 30 answerable (21 English, 9 Spanish) and 4 that the corpus cannot answer  
 Top-k: 4
 
 ## Retrieval
 
-Metrics over the answerable questions. *Best threshold* is the similarity cut-off that best separates answerable questions (relevant document above it) from unanswerable ones (nothing above it); *accuracy* is the share of questions classified correctly at that cut-off.
+Metrics over the answerable questions. *Misses* are answerable questions whose relevant document is not in the top 4; they are left out of the mean relevant score and count as wrong at every threshold. *Best threshold* is the similarity cut-off that best separates answerable questions (relevant document retrieved and above it) from unanswerable ones (nothing above it); *accuracy* is the share of all questions classified correctly at that cut-off.
 
-| Variant | Prefixes | Hit@1 | Hit@4 | Recall@4 | MRR | Hit@1 EN | Hit@1 ES | Mean score relevant / unanswerable | Best threshold (accuracy) | Query p50 | Indexing |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| nomic-embed-text (no prefix, v0.2.0 default) | no | 0.87 | 0.97 | 0.95 | 0.91 | 1.00 | 0.56 | 0.66 / 0.50 | 0.00 (88%) | 17 ms | 247 ms |
-| nomic-embed-text | yes | 0.83 | 0.97 | 0.95 | 0.89 | 1.00 | 0.44 | 0.69 / 0.55 | 0.00 (88%) | 21 ms | 229 ms |
-| nomic-embed-text-v2-moe | yes | 1.00 | 1.00 | 0.98 | 1.00 | 1.00 | 1.00 | 0.59 / 0.25 | 0.38 (97%) | 33 ms | 249 ms |
-| qwen3-embedding:0.6b (v0.3.0 default) | yes | 1.00 | 1.00 | 0.98 | 1.00 | 1.00 | 1.00 | 0.71 / 0.40 | 0.55 (100%) | 40 ms | 491 ms |
-| embeddinggemma | yes | 1.00 | 1.00 | 0.98 | 1.00 | 1.00 | 1.00 | 0.57 / 0.26 | 0.40 (97%) | 29 ms | 300 ms |
+| Variant | Prefixes | Hit@1 | Hit@4 | Recall@4 | MRR | Hit@1 EN | Hit@1 ES | Misses | Mean score relevant / unanswerable | Best threshold (accuracy) | Query p50 | Indexing |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| nomic-embed-text (no prefix, v0.2.0 default) | no | 0.87 | 0.97 | 0.95 | 0.91 | 1.00 | 0.56 | 1 | 0.69 / 0.50 | 0.42 (85%) | 17 ms | 247 ms |
+| nomic-embed-text | yes | 0.83 | 0.97 | 0.95 | 0.89 | 1.00 | 0.44 | 1 | 0.71 / 0.55 | 0.44 (85%) | 21 ms | 229 ms |
+| nomic-embed-text-v2-moe | yes | 1.00 | 1.00 | 0.98 | 1.00 | 1.00 | 1.00 | 0 | 0.59 / 0.25 | 0.38 (97%) | 33 ms | 249 ms |
+| qwen3-embedding:0.6b (v0.3.0 default) | yes | 1.00 | 1.00 | 0.98 | 1.00 | 1.00 | 1.00 | 0 | 0.71 / 0.40 | 0.55 (100%) | 40 ms | 491 ms |
+| embeddinggemma | yes | 1.00 | 1.00 | 0.98 | 1.00 | 1.00 | 1.00 | 0 | 0.57 / 0.26 | 0.40 (97%) | 29 ms | 300 ms |
 
 ### Misses (relevant document not ranked first)
 

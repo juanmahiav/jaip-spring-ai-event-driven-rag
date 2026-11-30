@@ -23,9 +23,14 @@ public final class ReportWriter {
     }
 
     /** Aggregated retrieval metrics of one variant. */
+    /**
+     * Aggregated retrieval metrics of one variant. {@code misses} counts answerable questions whose relevant document
+     * is not in the top k; they are excluded from {@code meanRelevantScore} and count as wrong in the calibration.
+     */
     public record Summary(String name, String model, boolean prefixed, double hit1, double hitK, double recallK,
-                          double mrr, double hit1En, double hit1Es, double threshold, double thresholdAccuracy,
-                          double meanRelevantScore, double meanUnanswerableScore, long p50LatencyMs, long indexMs) {
+                          double mrr, double hit1En, double hit1Es, int misses, double threshold,
+                          double thresholdAccuracy, double meanRelevantScore, double meanUnanswerableScore,
+                          long p50LatencyMs, long indexMs) {
     }
 
     public static List<Summary> summarise(Run run) {
@@ -37,10 +42,12 @@ public final class ReportWriter {
             int k = run.topK();
             ToDoubleFunction<Predicate<Retrieved>> hit1 = filter -> mean(answerable.stream().filter(filter)
                     .mapToDouble(r -> Metrics.hitAt1(r.ranked(), questions.get(r.questionId()).relevant())).boxed().toList());
+            // null = relevant document not retrieved in the top k (a miss, never a numeric score)
             List<Double> relevantTop = answerable.stream().map(r -> {
                 int i = firstRelevant(r, questions.get(r.questionId()).relevant());
-                return i < 0 ? 0.0 : r.scores().get(i);
+                return i < 0 ? null : r.scores().get(i);
             }).toList();
+            List<Double> relevantHits = relevantTop.stream().filter(java.util.Objects::nonNull).toList();
             List<Double> unanswerableTop = v.retrieved().stream().filter(r -> !questions.get(r.questionId()).answerable())
                     .map(r -> r.scores().isEmpty() ? 0.0 : r.scores().getFirst()).toList();
             double[] threshold = Metrics.bestThreshold(relevantTop, unanswerableTop);
@@ -52,7 +59,8 @@ public final class ReportWriter {
                     mean(answerable.stream().map(r -> Metrics.reciprocalRank(r.ranked(), questions.get(r.questionId()).relevant(), k)).toList()),
                     hit1.applyAsDouble(r -> "en".equals(questions.get(r.questionId()).lang())),
                     hit1.applyAsDouble(r -> "es".equals(questions.get(r.questionId()).lang())),
-                    threshold[0], threshold[1], mean(relevantTop), mean(unanswerableTop),
+                    relevantTop.size() - relevantHits.size(),
+                    threshold[0], threshold[1], mean(relevantHits), mean(unanswerableTop),
                     latencies.isEmpty() ? 0 : latencies.get(latencies.size() / 2), v.indexMs()));
         }
         return summaries;
@@ -75,16 +83,18 @@ public final class ReportWriter {
         md.append("Top-k: ").append(run.topK()).append("\n\n");
 
         md.append("## Retrieval\n\n");
-        md.append("Metrics over the answerable questions. *Best threshold* is the similarity cut-off that best separates ")
-                .append("answerable questions (relevant document above it) from unanswerable ones (nothing above it); ")
-                .append("*accuracy* is the share of questions classified correctly at that cut-off.\n\n");
+        md.append("Metrics over the answerable questions. *Misses* are answerable questions whose relevant document is not ")
+                .append("in the top ").append(run.topK()).append("; they are left out of the mean relevant score and count as wrong ")
+                .append("at every threshold. *Best threshold* is the similarity cut-off that best separates ")
+                .append("answerable questions (relevant document retrieved and above it) from unanswerable ones (nothing above it); ")
+                .append("*accuracy* is the share of all questions classified correctly at that cut-off.\n\n");
         md.append("| Variant | Prefixes | Hit@1 | Hit@").append(run.topK()).append(" | Recall@").append(run.topK())
-                .append(" | MRR | Hit@1 EN | Hit@1 ES | Mean score relevant / unanswerable | Best threshold (accuracy) | Query p50 | Indexing |\n");
-        md.append("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+                .append(" | MRR | Hit@1 EN | Hit@1 ES | Misses | Mean score relevant / unanswerable | Best threshold (accuracy) | Query p50 | Indexing |\n");
+        md.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         for (Summary s : summarise(run)) {
-            md.append(String.format(Locale.ROOT, "| %s | %s | %.2f | %.2f | %.2f | %.2f | %.2f | %.2f | %.2f / %.2f | %.2f (%.0f%%) | %d ms | %d ms |%n",
+            md.append(String.format(Locale.ROOT, "| %s | %s | %.2f | %.2f | %.2f | %.2f | %.2f | %.2f | %d | %.2f / %.2f | %.2f (%.0f%%) | %d ms | %d ms |%n",
                     s.name(), s.prefixed() ? "yes" : "no", s.hit1(), s.hitK(), s.recallK(), s.mrr(), s.hit1En(), s.hit1Es(),
-                    s.meanRelevantScore(), s.meanUnanswerableScore(), s.threshold(), s.thresholdAccuracy() * 100,
+                    s.misses(), s.meanRelevantScore(), s.meanUnanswerableScore(), s.threshold(), s.thresholdAccuracy() * 100,
                     s.p50LatencyMs(), s.indexMs()));
         }
 

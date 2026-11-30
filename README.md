@@ -219,9 +219,9 @@ per model), measures retrieval and, with `EVAL_ANSWERS=true`, generates answers 
 
 Retrieval on 2026-11-30 (full report: [`eval/reports/latest.md`](eval/reports/latest.md)):
 
-| Embedding model | Hit@1 | Hit@1 (Spanish) | MRR | Best similarity threshold (accuracy) |
+| Embedding model | Hit@1 | Hit@1 (Spanish) | MRR | Best similarity threshold (accuracy over all 34 questions) |
 |---|---|---|---|---|
-| nomic-embed-text (v0.2.0 default) | 0.87 | 0.56 | 0.91 | none separates (88%) |
+| nomic-embed-text (v0.2.0 default) | 0.87 | 0.56 | 0.91 | 0.42 (85%) |
 | nomic-embed-text-v2-moe | 1.00 | 1.00 | 1.00 | 0.38 (97%) |
 | embeddinggemma | 1.00 | 1.00 | 1.00 | 0.40 (97%) |
 | **qwen3-embedding:0.6b** (v0.3.0 default) | 1.00 | 1.00 | 1.00 | 0.55 (100%) |

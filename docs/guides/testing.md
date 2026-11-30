@@ -49,7 +49,14 @@ docker compose -f docker/compose.yml up -d qdrant
 EVAL_ANSWERS=true eval/run-eval.sh
 ```
 
-It writes `eval/reports/latest.md` and a timestamped copy. `EVAL_ANSWER_VARIANT` and `EVAL_ANSWER_THRESHOLD` evaluate
+It writes `eval/reports/latest.md`, a timestamped report and the raw results (`rag-eval-*.json`). After a change to
+the metrics, a report can be regenerated from the raw results of a run without calling Ollama or Qdrant:
+
+```bash
+java -jar rag-eval/target/rag-eval-0.3.0.jar --eval.render-from=eval/reports/rag-eval-20261130-0723.json --eval.render-to=eval/reports/latest.md
+```
+
+ `EVAL_ANSWER_VARIANT` and `EVAL_ANSWER_THRESHOLD` evaluate
 answers with another embedding configuration, e.g. the v0.2.0 baseline:
 
 ```bash
