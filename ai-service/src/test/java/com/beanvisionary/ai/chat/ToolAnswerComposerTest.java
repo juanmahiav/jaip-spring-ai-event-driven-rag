@@ -44,6 +44,28 @@ class ToolAnswerComposerTest {
     }
 
     @Test
+    void sanctionsResultsWithoutAnExplicitBooleanAreInconclusive() {
+        for (Map<String, Object> result : List.<Map<String, Object>>of(
+                Map.of("text", "Screening service returned plain text"),
+                Map.of("name", "John Danger", "match", "true", "rule", "exact"),
+                Map.of("name", "John Danger", "match", "false", "rule", "exact"))) {
+            String answer = composer.compose(result("checkSanctionsList", Status.SUCCESS, result, null));
+
+            assertThat(answer).startsWith("**SANCTIONS CHECK INCONCLUSIVE**").contains("Do not proceed")
+                    .doesNotContain("may proceed");
+        }
+        verifyNoInteractions(chatClient);
+    }
+
+    @Test
+    void failedOrRejectedSanctionsChecksDoNotClearTheTransaction() {
+        assertThat(composer.compose(result("checkSanctionsList", Status.ERROR, null, "the tool server is unavailable")))
+                .startsWith("**SANCTIONS CHECK NOT COMPLETED** for 'John Danger'").contains("Do not proceed");
+        assertThat(composer.compose(result("checkSanctionsList", Status.REJECTED, null, "not in the allowlist")))
+                .startsWith("**SANCTIONS CHECK NOT COMPLETED**");
+    }
+
+    @Test
     void rejectedAndFailedCallsAreExplained() {
         assertThat(composer.compose(result("launchCampaign", Status.REJECTED, null, "not allowed")))
                 .contains("was not executed: not allowed");

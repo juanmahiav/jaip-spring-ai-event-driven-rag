@@ -14,7 +14,7 @@ import java.util.Map;
  * Turns a tool result into the final answer.
  * <ul>
  *   <li>Sanctions screening is rendered from a fixed template: a compliance verdict is never paraphrased by the
- *   model.</li>
+ *   model, and it fails closed: only an explicit boolean {@code match=false} clears the transaction.</li>
  *   <li>Other successful results are summarised by the model (second pass, no tools available).</li>
  *   <li>Rejected or failed calls produce a plain explanation.</li>
  * </ul>
@@ -35,6 +35,9 @@ public class ToolAnswerComposer {
     }
 
     public String compose(ToolResultEvent result) {
+        if (SANCTIONS_TOOL.equals(result.tool()) && result.status() != ToolResultEvent.Status.SUCCESS) {
+            return SANCTIONS_NOT_COMPLETED.formatted(result.args().get("name"), result.error());
+        }
         return switch (result.status()) {
             case REJECTED -> "The request needed the tool '%s', but it was not executed: %s"
                     .formatted(result.tool(), result.error());
@@ -45,17 +48,29 @@ public class ToolAnswerComposer {
         };
     }
 
+    static final String SANCTIONS_NOT_COMPLETED = "**SANCTIONS CHECK NOT COMPLETED** for '%s': %s. "
+            + "Do not proceed with the transaction until the screening succeeds or the compliance team reviews it.";
+
+    static final String SANCTIONS_INCONCLUSIVE = "**SANCTIONS CHECK INCONCLUSIVE** for '%s': the screening result "
+            + "could not be interpreted. Do not proceed with the transaction until the compliance team reviews it.";
+
+    /** Only {@code match} as the boolean {@code false} clears a transaction; anything else is inconclusive. */
     static String sanctionsVerdict(ToolResultEvent result) {
         Map<String, Object> r = result.result();
         Object name = r.getOrDefault("name", result.args().get("name"));
-        if (Boolean.TRUE.equals(r.get("match"))) {
+        Object match = r.get("match");
+        if (Boolean.TRUE.equals(match)) {
             double score = r.get("score") instanceof Number n ? n.doubleValue() : 0;
             return ("**SANCTIONS MATCH FOUND** for '%s' (rule: %s, confidence: %.0f%%). "
                     + "The transaction must be blocked and the compliance team notified.")
                     .formatted(name, r.get("rule"), score * 100);
         }
-        return "**NO SANCTIONS MATCH** for '%s' (rule: %s). The transaction may proceed."
-                .formatted(name, r.get("rule"));
+        if (Boolean.FALSE.equals(match)) {
+            return "**NO SANCTIONS MATCH** for '%s' (rule: %s). The transaction may proceed."
+                    .formatted(name, r.get("rule"));
+        }
+        log.warn("Inconclusive sanctions result for request {}: match={}", result.requestId(), match);
+        return SANCTIONS_INCONCLUSIVE.formatted(name);
     }
 
     private String summarise(ToolResultEvent result) {
