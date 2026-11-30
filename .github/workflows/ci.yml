@@ -27,6 +27,23 @@ jobs:
           java-version: '21'
           cache: maven
 
+      # setup-java caches ~/.m2/repository only; also keep the Maven distribution the wrapper installs.
+      - name: Cache Maven Wrapper distribution
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
+      # The wrapper fetches Maven once, with no retries: a Maven Central blip would fail the whole build.
+      - name: Install Maven with the wrapper
+        run: |
+          for attempt in 1 2 3; do
+            ./mvnw -B -ntp --version && exit 0
+            echo "::warning::Maven Wrapper download failed (attempt ${attempt}/3)"
+            sleep $((attempt * 15))
+          done
+          exit 1
+
       # Unit tests and Testcontainers integration tests (Kafka, Qdrant). The LLM is a test double: no Ollama needed.
       - name: Build and test
         run: ./mvnw -B -ntp verify
