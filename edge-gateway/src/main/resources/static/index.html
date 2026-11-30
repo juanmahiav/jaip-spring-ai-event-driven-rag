@@ -19,11 +19,11 @@
 </head>
 <body>
 <h2>Event-Driven RAG Chat (SockJS)</h2>
-<p>Connect → Send query → Stream appears below. Using /ws-sockjs only for troubleshooting.</p>
+<p>Connect → Send query → the answer streams below. Try: <em>What is the refund policy?</em>, <em>Is John Danger on the sanctions list?</em>, <em>What is the status of order A1234?</em></p>
 <section>
   <label>Session ID <input id="sessionId" type="text" value="session-1"/></label>
   <label>User ID <input id="userId" type="text" value="user-1"/></label>
-  <label>Query <input id="query" type="text" value="What is Qdrant based on the information you have?"/></label>
+  <label>Query <input id="query" type="text" value="What is the refund policy?"/></label>
   <button id="connectBtn">Connect (SockJS)</button>
   <button id="sendBtn" disabled>Send Query</button>
 </section>
@@ -57,7 +57,7 @@ function connectSock() {
   if (connected) { log('Already connected','meta'); return; }
   const sessionId = document.getElementById('sessionId').value || 'default';
   log('Creating SockJS("/ws-sockjs") instance','meta');
-  const sock = new SockJS('http://localhost:8083/ws-sockjs');
+  const sock = new SockJS('/ws-sockjs');
   sock.onopen = () => log('SockJS raw connection open','meta');
   sock.onclose = e => log('SockJS closed: ' + JSON.stringify(e),'meta');
   sock.onerror = e => log('SockJS error (raw): ' + e,'partial');
@@ -113,7 +113,7 @@ document.getElementById('sendBtn').addEventListener('click', () => {
   updateResponseBox('');
   
   log('POST /api/chat','meta');
-  fetch('http://localhost:8083/api/chat', {
+  fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId, sessionId, query })

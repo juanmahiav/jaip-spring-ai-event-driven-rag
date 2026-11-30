@@ -34,6 +34,10 @@ app:
     catalog-ttl: 60s
 
 management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
   endpoints:
     web:
       exposure:

@@ -1,11 +1,33 @@
-server.port: 8083
-spring.kafka.bootstrap-servers: localhost:29092
-spring.kafka.consumer.group-id: edge-gateway
-spring.kafka.consumer.properties.spring.json.trusted.packages: "*"
-spring.kafka.consumer.value-deserializer: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
-spring.kafka.consumer.properties.spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse
-spring.kafka.producer.value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
-spring.kafka.producer.properties.spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,chatrequest:com.beanvisionary.common.ChatRequest
+server:
+  port: ${SERVER_PORT:8083}
 
-# CORS configuration for different environments
-# app.cors.allowed-origins: http://localhost:8000,http://127.0.0.1:8000,https://yourdomain.com
+spring:
+  application:
+    name: edge-gateway
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    consumer:
+      group-id: edge-gateway
+      value-deserializer: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+        spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse
+    producer:
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest
+
+app:
+  cors:
+    # Extra origins allowed to call /api/** (the bundled UI is served by this service, same origin).
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:8000,http://127.0.0.1:8000}
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
