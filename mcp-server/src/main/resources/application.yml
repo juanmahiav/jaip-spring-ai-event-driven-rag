@@ -28,6 +28,24 @@ app:
     max-budget: ${APP_CAMPAIGNS_MAX_BUDGET:10000}
 
 management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Off by default (tests, plain local runs); docker/compose.yml turns it on and points it to Tempo.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
   endpoint:
     health:
       probes:

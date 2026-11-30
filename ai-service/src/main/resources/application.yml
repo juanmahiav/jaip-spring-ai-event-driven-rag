@@ -11,6 +11,11 @@ spring:
       read-timeout: ${OLLAMA_READ_TIMEOUT:5m}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    # Kafka observations: listener/template timers and trace propagation through record headers
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
     consumer:
       group-id: ai-service
       auto-offset-reset: earliest
@@ -55,6 +60,8 @@ spring:
 app:
   chat:
     timeout: 5m
+    # Streamed text is sent to the client in chunks of about this many characters.
+    partial-chunk-chars: 64
   rag:
     top-k: 4
     similarity-threshold: 0.5
@@ -62,6 +69,29 @@ app:
     dedup-ttl: 1h
 
 management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Off by default (tests, plain local runs); docker/compose.yml turns it on and points it to Tempo.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[spring.kafka.listener]": true
+        "[spring.kafka.template]": true
+        "[gen_ai.client.operation]": true
+        "[db.vector.client.operation]": true
+        "[spring.ai.chat.client]": true
   endpoint:
     health:
       probes:

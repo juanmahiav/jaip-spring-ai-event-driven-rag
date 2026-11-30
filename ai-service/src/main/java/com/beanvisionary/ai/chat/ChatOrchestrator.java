@@ -5,6 +5,7 @@ import com.beanvisionary.ai.rag.RetrievalService.RetrievedContext;
 import com.beanvisionary.ai.tools.McpToolDefinitions;
 import com.beanvisionary.common.ChatRequest;
 import com.beanvisionary.common.ToolCallEvent;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -41,10 +42,15 @@ public class ChatOrchestrator {
     private final ResponsePublisher publisher;
     private final JsonMapper jsonMapper;
     private final Duration timeout;
+    private final MeterRegistry meters;
+    private final int partialChunkChars;
 
     public ChatOrchestrator(ChatClient chatClient, RetrievalService retrieval, McpToolDefinitions toolDefinitions,
-                            ResponsePublisher publisher, JsonMapper jsonMapper,
-                            @Value("${app.chat.timeout:5m}") Duration timeout) {
+                            ResponsePublisher publisher, JsonMapper jsonMapper, MeterRegistry meters,
+                            @Value("${app.chat.timeout:5m}") Duration timeout,
+                            @Value("${app.chat.partial-chunk-chars:64}") int partialChunkChars) {
+        this.meters = meters;
+        this.partialChunkChars = partialChunkChars;
         this.chatClient = chatClient;
         this.retrieval = retrieval;
         this.toolDefinitions = toolDefinitions;
@@ -64,6 +70,7 @@ public class ChatOrchestrator {
         List<ToolCallback> tools = toolDefinitions.definitions();
 
         StringBuilder answer = new StringBuilder();
+        StringBuilder pending = new StringBuilder();
         List<AssistantMessage.ToolCall> toolCalls = new ArrayList<>();
         try {
             chatClient.prompt()
@@ -74,17 +81,20 @@ public class ChatOrchestrator {
                     .toolCallbacks(tools)
                     .stream()
                     .chatResponse()
-                    .doOnNext(chunk -> collect(request, chunk, answer, toolCalls))
+                    .doOnNext(chunk -> collect(request, chunk, answer, pending, toolCalls))
                     .blockLast(timeout);
+            flush(request, pending);
         } catch (RuntimeException e) {
             log.error("Model call failed for request {}", request.requestId(), e);
             publisher.answer(request.requestId(), request.userId(), request.sessionId(),
                     "Sorry, the language model is not available right now. Please try again later.",
                     List.of(), context.sourceIds());
+            count("model_error");
             return;
         }
 
         if (toolCalls.isEmpty()) {
+            count("answered");
             publisher.answer(request.requestId(), request.userId(), request.sessionId(), answer.toString().trim(),
                     List.of(), context.sourceIds());
             return;
@@ -93,13 +103,22 @@ public class ChatOrchestrator {
             log.warn("Model proposed {} tool calls for request {}; only the first is executed",
                     toolCalls.size(), request.requestId());
         }
+        count("tool_call");
         AssistantMessage.ToolCall call = toolCalls.getFirst();
         publisher.toolCall(new ToolCallEvent(request.requestId(), request.userId(), request.sessionId(),
                 request.query(), call.name(), parseArguments(call.arguments()), context.sourceIds(), Instant.now()));
         log.info("Request {} -> tool call {}", request.requestId(), call.name());
     }
 
-    private void collect(ChatRequest request, ChatResponse chunk, StringBuilder answer,
+    private void count(String outcome) {
+        meters.counter("ai.chat.requests", "outcome", outcome).increment();
+    }
+
+    /**
+     * Accumulates the streamed text. Deltas are coalesced into chunks of about {@code partialChunkChars} so a
+     * streamed answer produces tens of Kafka records instead of one per token.
+     */
+    private void collect(ChatRequest request, ChatResponse chunk, StringBuilder answer, StringBuilder pending,
                          List<AssistantMessage.ToolCall> toolCalls) {
         if (chunk == null || chunk.getResult() == null) {
             return;
@@ -108,10 +127,20 @@ public class ChatOrchestrator {
         String delta = output.getText();
         if (delta != null && !delta.isEmpty()) {
             answer.append(delta);
-            publisher.partial(request.requestId(), request.userId(), request.sessionId(), delta);
+            pending.append(delta);
+            if (pending.length() >= partialChunkChars || delta.indexOf('\n') >= 0) {
+                flush(request, pending);
+            }
         }
         if (output.hasToolCalls()) {
             toolCalls.addAll(output.getToolCalls());
+        }
+    }
+
+    private void flush(ChatRequest request, StringBuilder pending) {
+        if (!pending.isEmpty()) {
+            publisher.partial(request.requestId(), request.userId(), request.sessionId(), pending.toString());
+            pending.setLength(0);
         }
     }
 

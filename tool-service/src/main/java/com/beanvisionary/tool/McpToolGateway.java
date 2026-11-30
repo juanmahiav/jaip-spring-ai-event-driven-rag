@@ -1,5 +1,7 @@
 package com.beanvisionary.tool;
 
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
@@ -29,16 +31,19 @@ public class McpToolGateway {
     private final List<McpSyncClient> clients;
     private final Duration catalogTtl;
     private final Clock clock;
+    private final ObservationRegistry observations;
 
     private volatile Map<String, DiscoveredTool> catalog = Map.of();
     private volatile Instant refreshedAt = Instant.EPOCH;
 
     public McpToolGateway(List<McpSyncClient> clients,
                           @Value("${app.mcp.catalog-ttl:60s}") Duration catalogTtl,
-                          Clock clock) {
+                          Clock clock,
+                          ObservationRegistry observations) {
         this.clients = clients;
         this.catalogTtl = catalogTtl;
         this.clock = clock;
+        this.observations = observations;
     }
 
     /** A tool published by one of the MCP servers. */
@@ -63,8 +68,20 @@ public class McpToolGateway {
         return Optional.ofNullable(tool);
     }
 
+    /**
+     * Calls the tool inside an {@code mcp.tool.call} observation: one span per call (child of the Kafka listener
+     * span, propagated to the MCP server) and a timer tagged with the tool name and outcome.
+     */
     public McpSchema.CallToolResult call(DiscoveredTool tool, Map<String, Object> args) {
-        return tool.client().callTool(new McpSchema.CallToolRequest(tool.tool().name(), args));
+        Observation observation = Observation.createNotStarted("mcp.tool.call", observations)
+                .contextualName("mcp tools/call " + tool.tool().name())
+                .lowCardinalityKeyValue("tool", tool.tool().name())
+                .lowCardinalityKeyValue("outcome", "exception");
+        return observation.observe(() -> {
+            McpSchema.CallToolResult result = tool.client().callTool(new McpSchema.CallToolRequest(tool.tool().name(), args));
+            observation.lowCardinalityKeyValue("outcome", Boolean.TRUE.equals(result.isError()) ? "tool_error" : "success");
+            return result;
+        });
     }
 
     public synchronized void refresh() {

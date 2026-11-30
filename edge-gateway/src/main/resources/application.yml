@@ -6,6 +6,11 @@ spring:
     name: edge-gateway
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    # Kafka observations: listener/template timers and trace propagation through record headers
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
     consumer:
       group-id: edge-gateway
       value-deserializer: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
@@ -23,6 +28,26 @@ app:
     allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:8000,http://127.0.0.1:8000}
 
 management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Off by default (tests, plain local runs); docker/compose.yml turns it on and points it to Tempo.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[spring.kafka.listener]": true
+        "[spring.kafka.template]": true
   endpoint:
     health:
       probes:
