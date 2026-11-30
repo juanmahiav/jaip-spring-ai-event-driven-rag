@@ -67,5 +67,8 @@ jobs:
       - name: Validate compose file
         run: docker compose -f docker/compose.yml config --quiet
 
+      - name: Check that compose passes every service setting
+        run: python3 docker/check-compose-env.py
+
       - name: Build service images
         run: docker compose -f docker/compose.yml build

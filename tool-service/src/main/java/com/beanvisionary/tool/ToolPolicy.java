@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Guardrails applied before a tool is executed:
@@ -34,7 +35,9 @@ public class ToolPolicy {
     private final JsonSchemaValidator validator;
 
     public ToolPolicy(@Value("${app.tools.allowed}") List<String> allowed, JsonMapper jsonMapper) {
-        this.allowed = Set.copyOf(allowed);
+        // Blank entries are ignored, so APP_TOOLS_ALLOWED="" means no tool may run (fail closed).
+        this.allowed = allowed.stream().map(String::trim).filter(n -> !n.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
         this.validator = new DefaultJsonSchemaValidator(jsonMapper);
     }
 
@@ -51,7 +54,7 @@ public class ToolPolicy {
         }
         Map<String, Object> schema = tool.inputSchema() == null ? Map.of("type", "object") : tool.inputSchema();
         Set<String> declared = schema.get("properties") instanceof Map<?, ?> properties
-                ? properties.keySet().stream().map(String::valueOf).collect(java.util.stream.Collectors.toSet())
+                ? properties.keySet().stream().map(String::valueOf).collect(Collectors.toSet())
                 : Set.of();
         Set<String> unexpected = new LinkedHashSet<>(args.keySet());
         unexpected.removeAll(declared);

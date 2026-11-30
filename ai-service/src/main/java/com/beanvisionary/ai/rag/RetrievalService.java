@@ -37,6 +37,8 @@ public class RetrievalService {
         this.topK = topK;
         this.similarityThreshold = similarityThreshold;
         this.queryPrefix = queryPrefix;
+        log.info("Retrieval: top-k {}, similarity threshold {}, query prefix {}", topK, similarityThreshold,
+                queryPrefix.isEmpty() ? "none" : "configured (" + queryPrefix.length() + " chars)");
     }
 
     public RetrievedContext retrieve(String query) {

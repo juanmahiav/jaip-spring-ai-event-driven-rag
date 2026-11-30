@@ -21,7 +21,9 @@ public class ToolAllowlistConfig {
 
     @Bean
     McpToolFilter allowlistedTools(@Value("${app.tools.allowed}") List<String> allowed) {
-        Set<String> names = Set.copyOf(allowed);
+        // Blank entries are ignored, so an empty allowlist offers no tools to the model.
+        Set<String> names = allowed.stream().map(String::trim).filter(n -> !n.isEmpty())
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
         return (connection, tool) -> {
             boolean ok = names.contains(tool.name());
             if (!ok) {

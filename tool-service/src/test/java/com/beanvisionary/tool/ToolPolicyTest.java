@@ -30,6 +30,13 @@ class ToolPolicyTest {
     }
 
     @Test
+    void anEmptyAllowlistRejectsEveryTool() {
+        ToolPolicy closed = new ToolPolicy(List.of(""), Schemas.JSON);
+
+        assertThat(closed.evaluate(launchCampaign, Map.of("budget", 100)).code()).isEqualTo(ToolPolicy.NOT_ALLOWLISTED);
+    }
+
+    @Test
     void undeclaredArgumentsAreRejected() {
         ToolPolicy.Decision decision = policy.evaluate(launchCampaign, Map.of("budget", 100, "approvedBy", "CFO"));
 
