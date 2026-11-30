@@ -149,6 +149,18 @@ class AiServiceIntegrationTest {
     }
 
     @Test
+    void nullOptionalArgumentsFromTheModelStillProduceAToolCall() {
+        model.streamToolCall("lookupOrder", "{\"orderId\":\"A1234\",\"note\":null}");
+        String requestId = send("Where is order A1234?");
+
+        try (TopicProbe calls = new TopicProbe(kafka.getBootstrapServers(), KafkaTopics.AI_TOOL_CALLS)) {
+            ToolCallEvent call = calls.await(ToolCallEvent.class, c -> c.requestId().equals(requestId), Duration.ofSeconds(30));
+
+            assertThat(call.args()).containsEntry("orderId", "A1234").containsEntry("note", null);
+        }
+    }
+
+    @Test
     void sanctionsResultsProduceADeterministicVerdictWithoutAnotherModelCall() {
         String requestId = "tool-" + UUID.randomUUID();
         kafkaTemplate.send(KafkaTopics.AI_TOOL_RESULTS, requestId, new ToolResultEvent(requestId, "user-it", "session-it",

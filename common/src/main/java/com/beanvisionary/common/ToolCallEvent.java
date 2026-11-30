@@ -1,6 +1,8 @@
 package com.beanvisionary.common;
 
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -15,7 +17,8 @@ import java.util.Map;
  * @param sessionId WebSocket session the answer is delivered to
  * @param query     original user question
  * @param tool      tool name as published by the MCP server
- * @param args      arguments proposed by the model
+ * @param args      arguments proposed by the model, as proposed: values may be null (tool-service treats a null as
+ *                  an omitted argument)
  * @param sources   ids of the documents retrieved for the request (RAG traceability)
  * @param ts        creation time
  */
@@ -30,7 +33,8 @@ public record ToolCallEvent(
         Instant ts
 ) {
     public ToolCallEvent {
-        args = args == null ? Map.of() : Map.copyOf(args);
+        // Not Map.copyOf: it rejects null values, which models do send for optional arguments.
+        args = args == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(args));
         sources = sources == null ? List.of() : List.copyOf(sources);
     }
 }

@@ -50,7 +50,7 @@ public class McpToolGateway {
     public record DiscoveredTool(McpSchema.Tool tool, McpSyncClient client) {
     }
 
-    /** Current catalog keyed by tool name, refreshed when stale. */
+    /** Current catalog keyed by tool name, refreshed when stale (a failed refresh keeps the previous catalog). */
     public Map<String, DiscoveredTool> catalog() {
         if (Duration.between(refreshedAt, clock.instant()).compareTo(catalogTtl) > 0) {
             refresh();
@@ -58,14 +58,21 @@ public class McpToolGateway {
         return catalog;
     }
 
-    /** Finds a tool, refreshing the catalog once if the name is unknown (the server may have added it). */
+    /**
+     * Finds a tool, refreshing the catalog once if the name is unknown (the server may have added it).
+     *
+     * @return the tool, or empty if every MCP server answered {@code tools/list} and none publishes it
+     * @throws McpUnavailableException if the tool is unknown and discovery failed, so its absence is not proven
+     */
     public Optional<DiscoveredTool> find(String name) {
         DiscoveredTool tool = catalog().get(name);
-        if (tool == null) {
-            refresh();
-            tool = catalog.get(name);
+        if (tool != null) {
+            return Optional.of(tool);
         }
-        return Optional.ofNullable(tool);
+        if (!refresh()) {
+            throw new McpUnavailableException("tools/list failed; the tool server is unavailable");
+        }
+        return Optional.ofNullable(catalog.get(name));
     }
 
     /**
@@ -84,8 +91,14 @@ public class McpToolGateway {
         });
     }
 
-    public synchronized void refresh() {
+    /**
+     * Lists the tools of every MCP server. The catalog is replaced only when all servers answered.
+     *
+     * @return true if every server answered {@code tools/list}
+     */
+    public synchronized boolean refresh() {
         Map<String, DiscoveredTool> fresh = new LinkedHashMap<>();
+        boolean complete = true;
         for (McpSyncClient client : clients) {
             try {
                 if (!client.isInitialized()) {
@@ -98,13 +111,15 @@ public class McpToolGateway {
                     cursor = page.nextCursor();
                 } while (cursor != null);
             } catch (RuntimeException e) {
-                log.warn("MCP tools/list failed for {}: {}", client.getClientInfo().name(), e.toString());
+                complete = false;
+                log.warn("MCP tools/list failed for {}: {}", client.getClientInfo(), e.toString());
             }
         }
-        if (!fresh.isEmpty() || catalog.isEmpty()) {
+        if (complete) {
             catalog = Map.copyOf(fresh);
             refreshedAt = clock.instant();
             log.info("MCP catalog refreshed: {}", catalog.keySet());
         }
+        return complete;
     }
 }

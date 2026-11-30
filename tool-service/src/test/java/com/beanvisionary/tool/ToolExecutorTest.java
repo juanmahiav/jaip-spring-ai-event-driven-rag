@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,6 +51,50 @@ class ToolExecutorTest {
         assertThat(result.sessionId()).isEqualTo("s-1");
         assertThat(result.sources()).containsExactly("doc:1");
         verify(audit).record(eq(call), eq(ToolPolicy.UNKNOWN_TOOL), any());
+    }
+
+    @Test
+    void anUnreachableToolServerIsReportedAsAnOutage() {
+        when(gateway.find("lookupOrder")).thenThrow(new McpUnavailableException("tools/list failed"));
+        ToolCallEvent call = call("lookupOrder", Map.of("orderId", "A1234"));
+
+        ToolResultEvent result = executor.execute(call);
+
+        assertThat(result.status()).isEqualTo(Status.ERROR);
+        assertThat(result.error()).contains("unavailable").doesNotContain("not published");
+        verify(audit).record(eq(call), eq(ToolPolicy.TOOL_SERVER_UNAVAILABLE), any());
+    }
+
+    @Test
+    void nullOptionalArgumentsAreTreatedAsOmitted() {
+        McpToolGateway.DiscoveredTool campaign = new McpToolGateway.DiscoveredTool(
+                Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN), mock(McpSyncClient.class));
+        when(gateway.find("launchCampaign")).thenReturn(Optional.of(campaign));
+        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+                .addTextContent("{\"campaignId\":\"cmp_1\"}").isError(false).build());
+        Map<String, Object> args = new HashMap<>();
+        args.put("budget", 250);
+        args.put("channel", null);
+
+        ToolResultEvent result = executor.execute(call("launchCampaign", args));
+
+        assertThat(result.status()).isEqualTo(Status.SUCCESS);
+        verify(gateway).call(eq(campaign), eq(Map.of("budget", 250)));
+    }
+
+    @Test
+    void aNullRequiredArgumentIsAnAuditedSchemaViolation() {
+        when(gateway.find("launchCampaign")).thenReturn(Optional.of(new McpToolGateway.DiscoveredTool(
+                Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN), mock(McpSyncClient.class))));
+        Map<String, Object> args = new HashMap<>();
+        args.put("budget", null);
+        ToolCallEvent call = call("launchCampaign", args);
+
+        ToolResultEvent result = executor.execute(call);
+
+        assertThat(result.status()).isEqualTo(Status.REJECTED);
+        verify(audit).record(eq(call), eq(ToolPolicy.SCHEMA_VIOLATION), any());
+        verify(gateway, never()).call(any(), anyMap());
     }
 
     @Test
