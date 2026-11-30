@@ -19,8 +19,8 @@ by an allowlist, schema validation and an audit trail.
   `@McpTool` over streamable HTTP. The tool list the model sees comes from `tools/list`, not from a hand-written
   prompt. Tools are executed by `tool-service` with `tools/call`.
 - **Event-driven tool execution.** The model only *proposes* a tool call (Spring AI user-controlled tool execution).
-  The call travels as an event (`ai.tool.calls.v1`), is checked and executed by `tool-service`, and the result comes
-  back on `ai.tool.results.v1`. All the context a step needs travels in the event: no per-request state is kept in
+  The call travels as an event (`ai.tool.calls.v2`), is checked and executed by `tool-service`, and the result comes
+  back on `ai.tool.results.v2`. All the context a step needs travels in the event: no per-request state is kept in
   memory.
 - **Governance.** Allowlisted tools only, arguments validated against the published JSON schema, a structured audit
   record for every call, a deterministic (non-LLM) sanctions verdict, typed Kafka contracts without wildcard
@@ -44,11 +44,11 @@ flowchart LR
     AI -- "similarity search" --> Q[(Qdrant)]
     AI -- "chat + embeddings" --> O[Ollama]
     AI -. "tools/list<br/>(definitions only)" .-> MCP[mcp-server]
-    AI -- "ai.tool.calls.v1" --> K
-    K -- "ai.tool.calls.v1" --> TS[tool-service]
+    AI -- "ai.tool.calls.v2" --> K
+    K -- "ai.tool.calls.v2" --> TS[tool-service]
     TS -- "tools/list, tools/call<br/>(MCP streamable HTTP)" --> MCP
-    TS -- "ai.tool.results.v1<br/>ai.tool.audit.v1" --> K
-    K -- "ai.tool.results.v1" --> AI
+    TS -- "ai.tool.results.v2<br/>ai.tool.audit.v1" --> K
+    K -- "ai.tool.results.v2" --> AI
     AI -- "ai.responses.v1" --> K
     K -- "ai.responses.v1" --> GW
     VS[vector-service] -- "upsert / search" --> Q
@@ -78,12 +78,12 @@ sequenceDiagram
     G->>A: ai.requests.v1
     A->>A: retrieve context (Qdrant), tool definitions (MCP tools/list)
     A->>A: stream from the LLM: model proposes checkSanctionsList(name)
-    A->>T: ai.tool.calls.v1
+    A->>T: ai.tool.calls.v2
     T->>T: allowlist + JSON schema validation
     T->>M: tools/call checkSanctionsList
     M-->>T: {match: true, rule: exact, score: 1.0}
     T->>T: audit record (log + ai.tool.audit.v1)
-    T->>A: ai.tool.results.v1
+    T->>A: ai.tool.results.v2
     A->>A: deterministic verdict (sanctions) or second LLM pass (other tools)
     A->>G: ai.responses.v1
     G-->>U: final answer + tool calls + citations (WebSocket)

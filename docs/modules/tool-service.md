@@ -4,7 +4,7 @@ Port 8082. The only component that executes tools. It sits between the model's t
 
 ## Flow
 
-1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v1`.
+1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`.
 2. `McpToolGateway` finds the tool in the catalog discovered with MCP `tools/list` (cached for 60 s, refreshed when a
    name is unknown). Clients are initialised lazily, so the service starts before the MCP server.
 3. `ToolPolicy` checks the call:
@@ -15,7 +15,7 @@ Port 8082. The only component that executes tools. It sits between the model's t
    tool and outcome). The W3C trace context is forwarded to the server (`McpTracingConfig`).
 5. `ToolAuditLog` writes one `ToolAuditEvent` per call, executed or rejected, as a JSON line on the `tool-audit`
    logger and on `ai.tool.audit.v1`.
-6. A `ToolResultEvent` (`SUCCESS`, `REJECTED` or `ERROR`, with latency) is published on `ai.tool.results.v1`.
+6. A `ToolResultEvent` (`SUCCESS`, `REJECTED` or `ERROR`, with latency) is published on `ai.tool.results.v2`.
 
 Transport errors are reported without internal details (only the exception type).
 

@@ -40,7 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   threshold 0.5 → 0.45, based on the evaluation (answer fact recall 0.77 → 0.98; Spanish retrieval Hit@1 0.56 → 1.00).
   Default chat model `gpt-oss:120b-cloud` → `gpt-oss:20b` (local); Ollama Cloud remains an option.
 - Tool calls and results are typed events (`ToolCallEvent`, `ToolResultEvent`) that carry user, session, question and
-  sources; `ai-service` no longer keeps per-request context in memory.
+  sources; `ai-service` no longer keeps per-request context in memory. Because the contract changed, the topics are
+  now `ai.tool.calls.v2` and `ai.tool.results.v2`.
 - Kafka consumers use typed JSON with explicit type mappings and `ErrorHandlingDeserializer`.
 - Streamed text is sent as deltas in chunks of about 64 characters (previously the whole text so far, per token).
 - Sanctions screening matches normalised full names or name tokens instead of substrings.
@@ -265,6 +266,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Migration Guide
 
 ### From v0.2.0 to v0.3.0
+
+0. Let in-flight requests finish before switching: stop the v0.2.0 `edge-gateway`, wait until the `tool-service` and
+   `ai-service` consumer groups have no lag on `ai.tool.calls.v1` and `ai.tool.results.v1`, then stop v0.2.0. v0.3.0
+   uses `ai.tool.calls.v2` and `ai.tool.results.v2` and never reads the v1 tool topics, so requests still pending
+   there would not be answered.
+
+   ```bash
+   docker compose -f docker/compose.yml exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups
+   ```
 
 1. Start the whole stack with `docker compose -f docker/compose.yml up -d --build`; topics are created automatically.
 2. Pull `qwen3-embedding:0.6b` (new default) or set `OLLAMA_EMBEDDING_MODEL`, `QDRANT_COLLECTION` and

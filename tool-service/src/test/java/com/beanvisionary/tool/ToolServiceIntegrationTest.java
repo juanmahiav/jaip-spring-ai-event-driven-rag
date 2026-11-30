@@ -40,7 +40,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * tool-service against a real Kafka broker: consumes ai.tool.calls.v1 and publishes results and audit records with
+ * tool-service against a real Kafka broker: consumes ai.tool.calls.v2 and publishes results and audit records with
  * the shared JSON contract. The MCP server is mocked at the gateway boundary.
  */
 @Testcontainers
