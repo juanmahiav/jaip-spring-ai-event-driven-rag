@@ -11,6 +11,7 @@ COPY vector-service/pom.xml vector-service/
 COPY tool-service/pom.xml tool-service/
 COPY edge-gateway/pom.xml edge-gateway/
 COPY mcp-server/pom.xml mcp-server/
+COPY rag-eval/pom.xml rag-eval/
 COPY common/src common/src
 COPY tool-service/src tool-service/src
 RUN --mount=type=cache,target=/root/.m2,sharing=locked \

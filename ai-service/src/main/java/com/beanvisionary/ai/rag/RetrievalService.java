@@ -23,19 +23,26 @@ public class RetrievalService {
     private final VectorStore vectorStore;
     private final int topK;
     private final double similarityThreshold;
+    private final String queryPrefix;
 
+    /**
+     * @param queryPrefix task instruction prepended to the query before embedding it, as recommended by some
+     *                    embedding models (e.g. Qwen3-Embedding); empty for models that do not use one
+     */
     public RetrievalService(VectorStore vectorStore,
                             @Value("${app.rag.top-k:4}") int topK,
-                            @Value("${app.rag.similarity-threshold:0.5}") double similarityThreshold) {
+                            @Value("${app.rag.similarity-threshold:0.45}") double similarityThreshold,
+                            @Value("${app.rag.query-prefix:}") String queryPrefix) {
         this.vectorStore = vectorStore;
         this.topK = topK;
         this.similarityThreshold = similarityThreshold;
+        this.queryPrefix = queryPrefix;
     }
 
     public RetrievedContext retrieve(String query) {
         try {
             List<Document> documents = vectorStore.similaritySearch(SearchRequest.builder()
-                    .query(query)
+                    .query(queryPrefix + query)
                     .topK(topK)
                     .similarityThreshold(similarityThreshold)
                     .build());

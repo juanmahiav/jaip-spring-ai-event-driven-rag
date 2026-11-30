@@ -1,0 +1,67 @@
+package com.beanvisionary.tool;
+
+import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
+import io.modelcontextprotocol.json.schema.jackson3.DefaultJsonSchemaValidator;
+import io.modelcontextprotocol.spec.McpSchema;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Guardrails applied before a tool is executed:
+ * <ol>
+ *   <li>the tool must be in the allowlist ({@code app.tools.allowed});</li>
+ *   <li>the model may not send arguments that the tool does not declare;</li>
+ *   <li>the arguments must validate against the tool's published JSON schema (types, required fields).</li>
+ * </ol>
+ * Domain rules (e.g. maximum campaign budget) are enforced again by the MCP server.
+ */
+@Component
+public class ToolPolicy {
+
+    public static final String ALLOWED = "allowed";
+    public static final String UNKNOWN_TOOL = "unknown_tool";
+    public static final String NOT_ALLOWLISTED = "not_allowlisted";
+    public static final String UNEXPECTED_ARGUMENTS = "unexpected_arguments";
+    public static final String SCHEMA_VIOLATION = "schema_violation";
+
+    private final Set<String> allowed;
+    private final JsonSchemaValidator validator;
+
+    public ToolPolicy(@Value("${app.tools.allowed}") List<String> allowed, JsonMapper jsonMapper) {
+        this.allowed = Set.copyOf(allowed);
+        this.validator = new DefaultJsonSchemaValidator(jsonMapper);
+    }
+
+    /** Outcome of the policy check; {@code reason} is safe to show to the user. */
+    public record Decision(String code, String reason) {
+        public boolean isAllowed() {
+            return ALLOWED.equals(code);
+        }
+    }
+
+    public Decision evaluate(McpSchema.Tool tool, Map<String, Object> args) {
+        if (!allowed.contains(tool.name())) {
+            return new Decision(NOT_ALLOWLISTED, "tool '" + tool.name() + "' is not in the allowlist");
+        }
+        Map<String, Object> schema = tool.inputSchema() == null ? Map.of("type", "object") : tool.inputSchema();
+        Set<String> declared = schema.get("properties") instanceof Map<?, ?> properties
+                ? properties.keySet().stream().map(String::valueOf).collect(java.util.stream.Collectors.toSet())
+                : Set.of();
+        Set<String> unexpected = new LinkedHashSet<>(args.keySet());
+        unexpected.removeAll(declared);
+        if (!unexpected.isEmpty()) {
+            return new Decision(UNEXPECTED_ARGUMENTS, "unexpected argument(s) " + unexpected);
+        }
+        JsonSchemaValidator.ValidationResponse validation = validator.validate(schema, args);
+        if (!validation.valid()) {
+            return new Decision(SCHEMA_VIOLATION, "arguments do not match the tool schema: " + validation.errorMessage());
+        }
+        return new Decision(ALLOWED, null);
+    }
+}

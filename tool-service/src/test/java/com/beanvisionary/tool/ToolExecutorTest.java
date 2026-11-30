@@ -6,7 +6,6 @@ import com.beanvisionary.common.ToolResultEvent.Status;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.List;
@@ -16,31 +15,49 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ToolExecutorTest {
 
     private final McpToolGateway gateway = mock(McpToolGateway.class);
-    private final ToolExecutor executor = new ToolExecutor(gateway, JsonMapper.builder().build());
+    private final ToolAuditLog audit = mock(ToolAuditLog.class);
+    private final ToolPolicy policy = new ToolPolicy(List.of("lookupOrder", "launchCampaign"), Schemas.JSON);
+    private final ToolExecutor executor = new ToolExecutor(gateway, policy, audit, Schemas.JSON);
     private final McpToolGateway.DiscoveredTool lookupOrder = new McpToolGateway.DiscoveredTool(
-            McpSchema.Tool.builder().name("lookupOrder").inputSchema(Map.of("type", "object")).build(),
-            mock(McpSyncClient.class));
+            Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER), mock(McpSyncClient.class));
 
     private static ToolCallEvent call(String tool, Map<String, Object> args) {
         return new ToolCallEvent("r-1", "u-1", "s-1", "where is my order?", tool, args, List.of("doc:1"), Instant.now());
     }
 
     @Test
-    void unknownToolsAreRejectedWithoutCallingTheServer() {
+    void unknownToolsAreRejectedAndAudited() {
         when(gateway.find("deleteEverything")).thenReturn(Optional.empty());
+        ToolCallEvent call = call("deleteEverything", Map.of());
 
-        ToolResultEvent result = executor.execute(call("deleteEverything", Map.of()));
+        ToolResultEvent result = executor.execute(call);
 
         assertThat(result.status()).isEqualTo(Status.REJECTED);
         assertThat(result.error()).contains("not published");
         assertThat(result.sessionId()).isEqualTo("s-1");
         assertThat(result.sources()).containsExactly("doc:1");
+        verify(audit).record(eq(call), eq(ToolPolicy.UNKNOWN_TOOL), any());
+    }
+
+    @Test
+    void policyViolationsNeverReachTheServer() {
+        when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
+        ToolCallEvent call = call("lookupOrder", Map.of("orderId", 1234));
+
+        ToolResultEvent result = executor.execute(call);
+
+        assertThat(result.status()).isEqualTo(Status.REJECTED);
+        verify(gateway, never()).call(any(), anyMap());
+        verify(audit).record(eq(call), eq(ToolPolicy.SCHEMA_VIOLATION), any());
     }
 
     @Test
@@ -48,12 +65,13 @@ class ToolExecutorTest {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
         when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("{\"orderId\":\"A1234\",\"found\":true}").isError(false).build());
+        ToolCallEvent call = call("lookupOrder", Map.of("orderId", "A1234"));
 
-        ToolResultEvent result = executor.execute(call("lookupOrder", Map.of("orderId", "A1234")));
+        ToolResultEvent result = executor.execute(call);
 
         assertThat(result.status()).isEqualTo(Status.SUCCESS);
         assertThat(result.result()).containsEntry("orderId", "A1234").containsEntry("found", true);
-        assertThat(result.latencyMs()).isGreaterThanOrEqualTo(0);
+        verify(audit).record(eq(call), eq(ToolPolicy.ALLOWED), eq(result));
     }
 
     @Test

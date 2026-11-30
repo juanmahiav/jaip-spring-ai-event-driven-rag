@@ -4,3 +4,6 @@
 .vscode/
 .DS_Store
 .env
+
+# Timestamped evaluation runs; baseline-*.md and latest.md are versioned
+eval/reports/rag-eval-*

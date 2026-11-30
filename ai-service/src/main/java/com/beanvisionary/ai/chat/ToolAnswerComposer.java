@@ -1,5 +1,6 @@
 package com.beanvisionary.ai.chat;
 
+import com.beanvisionary.common.PromptTemplates;
 import com.beanvisionary.common.ToolResultEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,8 +62,8 @@ public class ToolAnswerComposer {
         String resultJson = jsonMapper.writeValueAsString(result.result());
         try {
             String answer = chatClient.prompt()
-                    .system(Prompts.TOOL_ANSWER_SYSTEM)
-                    .user(Prompts.TOOL_ANSWER_USER.formatted(result.query(), result.tool(),
+                    .system(PromptTemplates.TOOL_ANSWER_SYSTEM)
+                    .user(PromptTemplates.TOOL_ANSWER_USER.formatted(result.query(), result.tool(),
                             jsonMapper.writeValueAsString(result.args()), resultJson))
                     .call()
                     .content();

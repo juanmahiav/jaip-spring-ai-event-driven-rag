@@ -1,0 +1,73 @@
+package com.beanvisionary.gateway;
+
+import com.beanvisionary.common.ChatRequest;
+import com.beanvisionary.common.KafkaTopics;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
+
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+class ChatIngestControllerTest {
+
+    @SuppressWarnings("unchecked")
+    private final KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);
+    private final ChatIngestController controller = new ChatIngestController(kafka, 50, Duration.ofSeconds(1));
+
+    @Test
+    void validRequestsArePublishedAndAccepted() {
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+
+        ResponseEntity<ChatIngestController.IngestResponse> response = controller.ingest(
+                new ChatIngestController.IngestRequest("req-1", "user-1", "session-1", "  What is the refund policy? ", null));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(response.getBody().subscription()).isEqualTo("/topic/replies.session-1");
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(kafka).send(eq(KafkaTopics.AI_REQUESTS), eq("req-1"), event.capture());
+        assertThat(((ChatRequest) event.getValue()).query()).isEqualTo("What is the refund policy?");
+    }
+
+    @Test
+    void emptyAndOversizedQueriesAreRejectedBeforeKafka() {
+        assertThat(controller.ingest(new ChatIngestController.IngestRequest(null, null, null, " ", null))
+                .getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(controller.ingest(new ChatIngestController.IngestRequest(null, null, null, "x".repeat(51), null))
+                .getBody().status()).isEqualTo("REJECTED_QUERY_TOO_LONG");
+        verifyNoInteractions(kafka);
+    }
+
+    @Test
+    void invalidSessionIdsCannotTargetOtherTopics() {
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+
+        ResponseEntity<ChatIngestController.IngestResponse> response = controller.ingest(
+                new ChatIngestController.IngestRequest(null, null, "abc/../admin*", "hello", null));
+
+        assertThat(response.getBody().sessionId()).isEqualTo("default");
+    }
+
+    @Test
+    void kafkaFailuresReturnServiceUnavailable() {
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.failedFuture(new IllegalStateException("down")));
+
+        ResponseEntity<ChatIngestController.IngestResponse> response = controller.ingest(
+                new ChatIngestController.IngestRequest(null, null, "s", "hello", null));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getBody().status()).isEqualTo("UNAVAILABLE");
+    }
+}

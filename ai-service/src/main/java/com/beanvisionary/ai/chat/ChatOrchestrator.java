@@ -4,6 +4,7 @@ import com.beanvisionary.ai.rag.RetrievalService;
 import com.beanvisionary.ai.rag.RetrievalService.RetrievedContext;
 import com.beanvisionary.ai.tools.McpToolDefinitions;
 import com.beanvisionary.common.ChatRequest;
+import com.beanvisionary.common.PromptTemplates;
 import com.beanvisionary.common.ToolCallEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -74,7 +75,7 @@ public class ChatOrchestrator {
         List<AssistantMessage.ToolCall> toolCalls = new ArrayList<>();
         try {
             chatClient.prompt()
-                    .system(Prompts.ANSWER_SYSTEM.formatted(context.asPromptContext()))
+                    .system(PromptTemplates.ANSWER_SYSTEM.formatted(context.asPromptContext()))
                     .user(request.query())
                     // The model only proposes tool calls: spring.ai.chat.client.tool-calling.enabled=false keeps
                     // ChatClient from executing them, and tool-service runs them after the policy checks.

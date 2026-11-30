@@ -15,40 +15,56 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-/** Executes a {@link ToolCallEvent} against the MCP server and turns the outcome into a {@link ToolResultEvent}. */
+/**
+ * Executes a {@link ToolCallEvent}: discovery check, policy check (allowlist and schema), MCP call, audit record.
+ */
 @Service
 public class ToolExecutor {
 
     private static final Logger log = LoggerFactory.getLogger(ToolExecutor.class);
 
     private final McpToolGateway gateway;
+    private final ToolPolicy policy;
+    private final ToolAuditLog audit;
     private final JsonMapper jsonMapper;
 
-    public ToolExecutor(McpToolGateway gateway, JsonMapper jsonMapper) {
+    public ToolExecutor(McpToolGateway gateway, ToolPolicy policy, ToolAuditLog audit, JsonMapper jsonMapper) {
         this.gateway = gateway;
+        this.policy = policy;
+        this.audit = audit;
         this.jsonMapper = jsonMapper;
     }
 
     public ToolResultEvent execute(ToolCallEvent call) {
         Optional<McpToolGateway.DiscoveredTool> tool = gateway.find(call.tool());
         if (tool.isEmpty()) {
-            return ToolResultEvent.of(call, Status.REJECTED, null,
-                    "Tool '" + call.tool() + "' is not published by any MCP server", 0);
+            return audited(call, ToolPolicy.UNKNOWN_TOOL, ToolResultEvent.of(call, Status.REJECTED, null,
+                    "tool '" + call.tool() + "' is not published by any MCP server", 0));
+        }
+        ToolPolicy.Decision decision = policy.evaluate(tool.get().tool(), call.args());
+        if (!decision.isAllowed()) {
+            return audited(call, decision.code(), ToolResultEvent.of(call, Status.REJECTED, null, decision.reason(), 0));
         }
         long start = System.nanoTime();
+        ToolResultEvent result;
         try {
-            McpSchema.CallToolResult result = gateway.call(tool.get(), call.args());
+            McpSchema.CallToolResult response = gateway.call(tool.get(), call.args());
             long latencyMs = (System.nanoTime() - start) / 1_000_000;
-            if (Boolean.TRUE.equals(result.isError())) {
-                return ToolResultEvent.of(call, Status.ERROR, null, text(result), latencyMs);
-            }
-            return ToolResultEvent.of(call, Status.SUCCESS, structured(result), null, latencyMs);
+            result = Boolean.TRUE.equals(response.isError())
+                    ? ToolResultEvent.of(call, Status.ERROR, null, text(response), latencyMs)
+                    : ToolResultEvent.of(call, Status.SUCCESS, structured(response), null, latencyMs);
         } catch (RuntimeException e) {
             long latencyMs = (System.nanoTime() - start) / 1_000_000;
             log.warn("MCP call {} failed for request {}", call.tool(), call.requestId(), e);
-            return ToolResultEvent.of(call, Status.ERROR, null,
-                    "The tool server could not be reached (" + e.getClass().getSimpleName() + ")", latencyMs);
+            result = ToolResultEvent.of(call, Status.ERROR, null,
+                    "the tool server could not be reached (" + e.getClass().getSimpleName() + ")", latencyMs);
         }
+        return audited(call, ToolPolicy.ALLOWED, result);
+    }
+
+    private ToolResultEvent audited(ToolCallEvent call, String decision, ToolResultEvent result) {
+        audit.record(call, decision, result);
+        return result;
     }
 
     private Map<String, Object> structured(McpSchema.CallToolResult result) {

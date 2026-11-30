@@ -19,10 +19,17 @@ spring:
     consumer:
       group-id: ai-service
       auto-offset-reset: earliest
+      # Typed JSON with an explicit type-id mapping; only classes from the shared contract package are accepted.
+      # ErrorHandlingDeserializer turns a malformed record into a logged error instead of a poison pill.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        spring.json.trusted.packages: com.beanvisionary.common
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
     producer:
       value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
       properties:
-        spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
   ai:
     chat:
       client:
@@ -36,12 +43,14 @@ spring:
         model: ${OLLAMA_CHAT_MODEL:gpt-oss:20b}
         temperature: 0.2
       embedding:
-        model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+        # Multilingual default chosen with the RAG evaluation (eval/reports/latest.md).
+        model: ${OLLAMA_EMBEDDING_MODEL:qwen3-embedding:0.6b}
     vectorstore:
       qdrant:
         host: ${QDRANT_HOST:localhost}
         port: ${QDRANT_GRPC_PORT:6334}
-        collection-name: ${QDRANT_COLLECTION:rag_docs}
+        # One collection per embedding model: vector sizes differ between models.
+        collection-name: ${QDRANT_COLLECTION:rag_docs_qwen3}
         # vector-service owns the collection schema; ai-service only reads
         initialize-schema: false
     mcp:
@@ -64,9 +73,14 @@ app:
     partial-chunk-chars: 64
   rag:
     top-k: 4
-    similarity-threshold: 0.5
+    # Calibrated per embedding model with eval/run-eval.sh (0.45 for qwen3-embedding:0.6b).
+    similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.45}
+    # Query instruction recommended by the Qwen3-Embedding model card; set RAG_QUERY_PREFIX="" for other models.
+    query-prefix: "${RAG_QUERY_PREFIX:Instruct: Given a customer question, retrieve the company document that answers it\nQuery: }"
   tools:
     dedup-ttl: 1h
+    # Only these MCP tools are offered to the model (tool-service enforces the same allowlist before executing).
+    allowed: ${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}
 
 management:
   tracing:

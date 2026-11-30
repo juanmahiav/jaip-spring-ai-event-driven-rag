@@ -3,88 +3,91 @@ package com.beanvisionary.gateway;
 import com.beanvisionary.common.ChatRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
 
+/**
+ * Accepts a chat request, validates it and publishes it on {@value com.beanvisionary.common.KafkaTopics#AI_REQUESTS}.
+ * The answer is delivered asynchronously on the WebSocket topic returned in {@code subscription}.
+ */
 @RestController
-@CrossOrigin(origins = {"http://localhost:8000", "http://127.0.0.1:8000"}, allowedHeaders = {"Content-Type","Authorization","Accept"}, methods = {RequestMethod.POST, RequestMethod.OPTIONS})
 @RequestMapping("/api/chat")
 public class ChatIngestController {
 
     private static final Logger logger = LoggerFactory.getLogger(ChatIngestController.class);
-    private static final Pattern VALID_SESSION_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
+    private static final Pattern VALID_ID = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final int maxQueryLength;
+    private final Duration sendTimeout;
 
-    public ChatIngestController(KafkaTemplate<String, Object> kafkaTemplate) {
+    public ChatIngestController(KafkaTemplate<String, Object> kafkaTemplate,
+                                @Value("${app.chat.max-query-length:2000}") int maxQueryLength,
+                                @Value("${app.chat.send-timeout:5s}") Duration sendTimeout) {
         this.kafkaTemplate = kafkaTemplate;
+        this.maxQueryLength = maxQueryLength;
+        this.sendTimeout = sendTimeout;
     }
 
-    public record IngestRequest(
-            String requestId,
-            String userId,
-            String sessionId,
-            String query,
-            Map<String, Object> metadata
-    ) {}
+    public record IngestRequest(String requestId, String userId, String sessionId, String query,
+                                Map<String, Object> metadata) {
+    }
 
-    public record IngestResponse(
-            String requestId,
-            String sessionId,
-            String subscription,
-            String status
-    ) {}
+    public record IngestResponse(String requestId, String sessionId, String subscription, String status) {
+    }
 
     @PostMapping
-    public IngestResponse ingest(@RequestBody IngestRequest body) {
-        String requestId = body.requestId() != null && !body.requestId().isBlank() ? body.requestId() : UUID.randomUUID().toString();
-        String rawSessionId = body.sessionId() != null && !body.sessionId().isBlank() ? body.sessionId() : "default";
-        
-        String sessionId = validateAndSanitizeSessionId(rawSessionId);
+    public ResponseEntity<IngestResponse> ingest(@RequestBody IngestRequest body) {
+        String requestId = body.requestId() != null && VALID_ID.matcher(body.requestId()).matches()
+                ? body.requestId() : UUID.randomUUID().toString();
+        String sessionId = sanitize(body.sessionId());
+        String subscription = "/topic/replies." + sessionId;
 
         if (body.query() == null || body.query().isBlank()) {
-            return new IngestResponse(requestId, sessionId, "/topic/replies." + sessionId, "REJECTED_EMPTY_QUERY");
+            return ResponseEntity.badRequest().body(new IngestResponse(requestId, sessionId, subscription, "REJECTED_EMPTY_QUERY"));
+        }
+        if (body.query().length() > maxQueryLength) {
+            return ResponseEntity.badRequest().body(new IngestResponse(requestId, sessionId, subscription, "REJECTED_QUERY_TOO_LONG"));
         }
 
-        ChatRequest event = new ChatRequest(
-                requestId,
-                body.userId(),
-                sessionId,
-                body.query(),
-                body.metadata() != null ? body.metadata() : Map.of(),
-                Instant.now()
-        );
-
-        logger.debug("Sending message to Kafka topic: {}", AI_REQUESTS);
-        logger.debug("Message content: {}", event);
-
+        ChatRequest event = new ChatRequest(requestId, body.userId(), sessionId, body.query().strip(),
+                body.metadata() != null ? body.metadata() : Map.of(), Instant.now());
         try {
-            kafkaTemplate.send(AI_REQUESTS, requestId, event);
-            logger.debug("Message sent successfully");
+            kafkaTemplate.send(AI_REQUESTS, requestId, event).get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (Exception e) {
-            logger.error("Error sending message: {}", e.getMessage(), e);
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            logger.error("Could not publish request {}: {}", requestId, e.toString());
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(new IngestResponse(requestId, sessionId, subscription, "UNAVAILABLE"));
         }
-
-        return new IngestResponse(requestId, sessionId, "/topic/replies." + sessionId, "QUEUED");
+        return ResponseEntity.accepted().body(new IngestResponse(requestId, sessionId, subscription, "QUEUED"));
     }
-    
-    private String validateAndSanitizeSessionId(String sessionId) {
+
+    private static String sanitize(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) {
             return "default";
         }
-        
-        if (VALID_SESSION_ID_PATTERN.matcher(sessionId).matches()) {
+        if (VALID_ID.matcher(sessionId).matches()) {
             return sessionId;
         }
-        
-        logger.warn("Invalid sessionId format detected: '{}'. Using 'default' instead.", sessionId);
+        logger.warn("Invalid sessionId format, using 'default'");
         return "default";
     }
 }

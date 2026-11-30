@@ -24,6 +24,7 @@
         <module>tool-service</module>
         <module>edge-gateway</module>
         <module>mcp-server</module>
+        <module>rag-eval</module>
     </modules>
 
     <properties>
