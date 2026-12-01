@@ -279,14 +279,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### From v0.2.0 to v0.3.0
 
-0. Let in-flight requests finish before switching: stop the v0.2.0 `edge-gateway`, wait until the `tool-service` and
-   `ai-service` consumer groups have no lag on `ai.tool.calls.v1` and `ai.tool.results.v1`, then stop v0.2.0. v0.3.0
-   uses `ai.tool.calls.v2` and `ai.tool.results.v2` and never reads the v1 tool topics, so requests still pending
-   there would not be answered.
+0. Drain v0.2.0 completely before switching. v0.3.0 reads only `ai.tool.calls.v2` and `ai.tool.results.v2`, so a
+   v0.2.0 request that is still in progress when v0.2.0 stops is never answered. Zero lag on the tool topics alone is
+   not enough: a request can still be waiting on the model and publish a v1 tool call afterwards.
 
-   ```bash
-   docker compose -f docker/compose.yml exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups
-   ```
+   1. Stop new questions but keep delivering answers. Block `POST /api/chat` in front of the v0.2.0 `edge-gateway`
+      (a proxy or firewall rule; v0.2.0 has no switch for it) and keep `edge-gateway` running, so connected clients
+      still receive the answers of questions it already accepted.
+   2. Wait until every stage is empty. Each stage feeds the next, so check them in this order and finish with one
+      check in which all four show a lag of 0:
+
+      | Consumer group | Topic | Empty means |
+      |---|---|---|
+      | `ai-service` | `ai.requests.v1` | every request was handled, including its model call (the offset is committed only after the listener returns, so a request waiting on the model still counts as lag) |
+      | `tool-service` | `ai.tool.calls.v1` | every proposed tool call was executed |
+      | `ai-service` | `ai.tool.results.v1` | every tool result was turned into a final answer |
+      | `edge-gateway` | `ai.responses.v1` | every answer was pushed to the WebSocket clients |
+
+      ```bash
+      docker compose -f docker/compose.yml exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups
+      ```
+
+   3. Stop all v0.2.0 services, then continue with step 1. If draining is not possible, do a cold switch in a
+      maintenance window and tell users that questions sent just before it may not be answered.
 
 1. Start the whole stack with `docker compose -f docker/compose.yml up -d --build`; topics are created automatically.
 2. Pull `qwen3-embedding:0.6b` (new default) or set `OLLAMA_EMBEDDING_MODEL`, `QDRANT_COLLECTION` and
