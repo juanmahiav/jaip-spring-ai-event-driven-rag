@@ -254,7 +254,7 @@ Compose keeps no Grafana volume: a changed password survives `stop` and `start`,
 | An unreachable MCP server is reported as an outage, not as an unknown tool | `tool-service` – `McpToolGateway` |
 | Audit record per tool call: request, user, session, trace id, tool, arguments, policy decision, status, result, latency, timestamp | `tool-service` – log `tool-audit` and topic `ai.tool.audit.v1` |
 | Compliance verdicts are rendered from a template, never paraphrased by the model, and fail closed: only an explicit `match: false` clears a transaction; a missing or malformed result, or a failed check, says not to proceed | `ai-service` – `ToolAnswerComposer` |
-| Final answers and tool calls are marked done only after Kafka acknowledged them; a client can retry with the same `requestId` (e.g. after `504 UNCONFIRMED`) without a duplicate answer or execution; the same id with a different question in the same session is rejected with `409` | `ai-service`, `edge-gateway` |
+| Final answers and tool calls are marked done only after Kafka acknowledged them; a client can retry with the same `requestId` (e.g. after `504 UNCONFIRMED`) without a duplicate answer or execution; the same id with a different question in the same session is rejected with `409`, and the gateway forwards one final answer per request | `ai-service`, `edge-gateway` |
 | Answers cite the retrieved documents | `ChatResponse.citations` |
 | Prompts versioned with the code and shared with the evaluation | `common` – `PromptTemplates` |
 | Typed Kafka events with explicit type mappings; only `com.beanvisionary.common` is trusted | all Kafka consumers |

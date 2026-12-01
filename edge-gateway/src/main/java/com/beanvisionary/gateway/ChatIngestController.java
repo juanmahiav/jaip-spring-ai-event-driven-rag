@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -83,8 +84,16 @@ public class ChatIngestController {
 
         ChatRequest event = new ChatRequest(requestId, body.userId(), sessionId, query,
                 body.metadata() != null ? body.metadata() : Map.of(), Instant.now());
+        CompletableFuture<?> send;
         try {
-            kafkaTemplate.send(AI_REQUESTS, requestId, event).get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            send = kafkaTemplate.send(AI_REQUESTS, requestId, event);
+        } catch (RuntimeException e) {
+            // Thrown before the record was handed to the producer (e.g. no broker metadata within max.block.ms):
+            // it was not published.
+            return unavailable(requestId, sessionId, subscription, e);
+        }
+        try {
+            send.get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             logger.warn("Request {} not acknowledged within {}; it may still be delivered", requestId, sendTimeout);
             return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)

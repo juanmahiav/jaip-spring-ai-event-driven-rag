@@ -31,6 +31,8 @@ tools itself.
    session and `requestId` are ignored once answered, and failed attempts are retried. The same `requestId` in another
    session is another request. A processed `requestId` sent again in the same session with a different question is
    not ignored silently: it is answered with an explicit rejection (the gateway normally rejects it first with `409`).
+   An acknowledgement that arrives after `app.kafka.publish-timeout` makes the record look failed, so the answer can
+   be published twice; the gateway forwards only the first final answer of a request.
 
 ## Configuration
 

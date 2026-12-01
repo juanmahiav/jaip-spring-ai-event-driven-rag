@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 
@@ -93,6 +94,19 @@ class ChatIngestControllerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
         assertThat(response.getBody().status()).isEqualTo("UNCONFIRMED");
         assertThat(response.getBody().requestId()).isEqualTo("req-42");
+    }
+
+    @Test
+    void aSendThatFailsImmediatelyReturnsServiceUnavailableWithTheRequestId() {
+        when(kafka.send(anyString(), anyString(), any()))
+                .thenThrow(new KafkaException("Topic ai.requests.v1 not present in metadata after 5000 ms."));
+
+        ResponseEntity<ChatIngestController.IngestResponse> response = controller.ingest(
+                new ChatIngestController.IngestRequest("req-9", null, "s", "hello", null));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getBody().status()).isEqualTo("UNAVAILABLE");
+        assertThat(response.getBody().requestId()).isEqualTo("req-9");
     }
 
     @Test

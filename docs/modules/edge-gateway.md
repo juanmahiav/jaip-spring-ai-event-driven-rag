@@ -16,7 +16,7 @@ the browser over STOMP/WebSocket. It also serves the demo UI at `/`.
 | 202 | `QUEUED` | published on `ai.requests.v1` |
 | 400 | `REJECTED_EMPTY_QUERY` / `REJECTED_QUERY_TOO_LONG` | empty query or longer than `APP_CHAT_MAX_QUERY_LENGTH` (2000) |
 | 409 | `REJECTED_REQUEST_ID_REUSED` | the `requestId` was already used in this session for a different question |
-| 503 | `UNAVAILABLE` | Kafka rejected the record |
+| 503 | `UNAVAILABLE` | not published: Kafka rejected the record, or no broker answered within 5 s (`max.block.ms`) |
 | 504 | `UNCONFIRMED` | no acknowledgement within 5 s; the request may still be processed |
 
 After a `504`, retry with the same `requestId` and the same question. What protects a retry (or a Kafka redelivery):
@@ -27,9 +27,9 @@ After a `504`, retry with the same `requestId` and the same question. What prote
   in the MCP request `_meta` and records campaigns by key in a file on a Docker volume, so it schedules one campaign
   per request even after tool-service or mcp-server restarts.
 
-Limits: the first two registries are in memory and per instance. After an ai-service restart a retried request is
-answered again (a second answer, never a second campaign), and after a tool-service restart a read-only tool may run
-again.
+Limits: the registries of ai-service, tool-service and the gateway are in memory and per instance. After an ai-service
+restart a retried request is processed again (the gateway still forwards one final answer per request, and no second
+campaign is scheduled); after a tool-service restart a read-only tool may run again.
 
 Request ids are scoped by session: the same `requestId` sent from two sessions is two requests. Within a session the
 gateway remembers which question each id was used for (`RequestTracker`, `app.dedup.ttl`, 1 h after its last use): a
@@ -40,9 +40,15 @@ match `[a-zA-Z0-9_-]{1,64}`; invalid session ids fall back to `default`.
 
 ## WebSocket
 
-STOMP endpoints `/ws` and `/ws-sockjs` (SockJS). `ResponseConsumer` forwards every `ChatResponse` from
+STOMP endpoints `/ws` and `/ws-sockjs` (SockJS). `ResponseConsumer` forwards each `ChatResponse` from
 `ai.responses.v1` to the session topic. Partial chunks start with `[partial]` and contain only new text; the final
-message has the full answer, `toolCalls` and `citations`.
+message has the full answer, `toolCalls` and `citations`. Every message carries its `requestId`, so a client with
+several questions in flight routes each reply to its question.
+
+ai-service publishes at least once: if a broker acknowledgement arrives after it stopped waiting, the input is
+redelivered and the final answer is published again. The gateway forwards the final answer of a request (session and
+`requestId`) once, and drops later copies and partial chunks that arrive after it (counter
+`gateway_responses_dropped_total`).
 
 Same-origin connections are always allowed; other origins must be listed in `APP_CORS_ALLOWED_ORIGINS`, which is also
 registered as the CORS configuration of `/api/**` in Spring MVC (`CorsConfig`). No wildcards.
