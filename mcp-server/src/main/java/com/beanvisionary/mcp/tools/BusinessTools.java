@@ -2,6 +2,7 @@ package com.beanvisionary.mcp.tools;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.mcp.annotation.McpMeta;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,6 +16,7 @@ import java.io.InputStream;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -29,15 +31,22 @@ public class BusinessTools {
 
     private static final Logger log = LoggerFactory.getLogger(BusinessTools.class);
     private static final Pattern ORDER_ID = Pattern.compile("^[A-Za-z]\\d{4,10}$");
+    /**
+     * Request {@code _meta} entry with the caller's idempotency key. tool-service sends
+     * {@code <sessionId>/<requestId>/<tool>}; other clients may omit it.
+     */
+    public static final String IDEMPOTENCY_KEY_META = "com.beanvisionary/idempotency-key";
 
     private final Map<String, Order> orders;
     private final SanctionsScreening screening;
+    private final CampaignStore campaigns;
     private final double maxCampaignBudget;
 
-    public BusinessTools(JsonMapper jsonMapper,
+    public BusinessTools(JsonMapper jsonMapper, CampaignStore campaigns,
                          @Value("${app.campaigns.max-budget:10000}") double maxCampaignBudget) {
         this.orders = read(jsonMapper, "data/orders.json", new TypeReference<>() {});
         this.screening = new SanctionsScreening(read(jsonMapper, "data/sanctions.json", new TypeReference<List<String>>() {}));
+        this.campaigns = campaigns;
         this.maxCampaignBudget = maxCampaignBudget;
     }
 
@@ -70,6 +79,11 @@ public class BusinessTools {
         return new OrderLookupResult(id, order != null, order);
     }
 
+    /**
+     * Not idempotent by itself: every call schedules a new campaign. A caller that sends an idempotency key in the
+     * request {@code _meta} ({@value #IDEMPOTENCY_KEY_META}) gets at most one campaign per key, also across restarts
+     * ({@link CampaignStore}); a repeated key returns the recorded campaign with {@code replayed: true}.
+     */
     @McpTool(name = "launchCampaign",
             description = "Schedule a marketing campaign. Only call it when the user explicitly asks to launch "
                     + "or create a campaign and gives a budget.",
@@ -79,7 +93,29 @@ public class BusinessTools {
             @McpToolParam(description = "Campaign budget in US dollars, greater than 0", required = true) Double budget,
             @McpToolParam(description = "Marketing channel, e.g. 'LinkedIn' or 'Facebook'", required = false) String channel,
             @McpToolParam(description = "Target audience id", required = false) Integer audienceId,
-            @McpToolParam(description = "Creative asset identifier", required = false) String creative) {
+            @McpToolParam(description = "Creative asset identifier", required = false) String creative,
+            McpMeta meta) {
+        Object key = meta == null || meta.meta() == null ? null : meta.meta().get(IDEMPOTENCY_KEY_META);
+        if (key == null) {
+            return launch(budget, channel, audienceId, creative);
+        }
+        String idempotencyKey = key.toString();
+        if (idempotencyKey.isBlank() || idempotencyKey.length() > 200) {
+            throw new IllegalArgumentException("the idempotency key must have 1-200 characters");
+        }
+        CampaignLaunchResult result = campaigns.launchOnce(idempotencyKey,
+                () -> launch(budget, channel, audienceId, creative));
+        if (result.replayed()) {
+            log.info("launchCampaign replayed campaignId={} for idempotency key {}", result.campaignId(), idempotencyKey);
+            if (!sameArguments(result, budget, channel, audienceId, creative)) {
+                log.warn("launchCampaign key {} repeated with different arguments; the recorded campaign is returned",
+                        idempotencyKey);
+            }
+        }
+        return result;
+    }
+
+    private CampaignLaunchResult launch(Double budget, String channel, Integer audienceId, String creative) {
         if (budget == null || budget <= 0) {
             throw new IllegalArgumentException("budget must be greater than 0");
         }
@@ -88,7 +124,13 @@ public class BusinessTools {
         }
         String campaignId = "cmp_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
         log.info("launchCampaign campaignId={} budget={} channel={}", campaignId, budget, channel);
-        return new CampaignLaunchResult(campaignId, "SCHEDULED", budget, channel, audienceId, creative);
+        return new CampaignLaunchResult(campaignId, "SCHEDULED", budget, channel, audienceId, creative, false);
+    }
+
+    private static boolean sameArguments(CampaignLaunchResult recorded, Double budget, String channel,
+                                         Integer audienceId, String creative) {
+        return budget != null && recorded.budget() == budget && Objects.equals(recorded.channel(), channel)
+                && Objects.equals(recorded.audienceId(), audienceId) && Objects.equals(recorded.creative(), creative);
     }
 
     private static void requireLength(String field, String value, int min, int max) {

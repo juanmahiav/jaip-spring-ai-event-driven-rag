@@ -26,6 +26,8 @@ spring:
 app:
   campaigns:
     max-budget: ${APP_CAMPAIGNS_MAX_BUDGET:10000}
+    # Campaigns launched with an idempotency key (JSON file, replaced atomically). A Docker volume in compose.
+    store: ${APP_CAMPAIGNS_STORE:data/campaigns.json}
 
 management:
   tracing:

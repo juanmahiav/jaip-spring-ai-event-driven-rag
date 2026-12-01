@@ -19,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Talks to the running server with the MCP Java SDK client over streamable HTTP: initialize, tools/list and
  * tools/call, exactly like tool-service and ai-service do.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "app.campaigns.store=${java.io.tmpdir}/mcp-protocol-test-${random.uuid}/campaigns.json")
 class McpProtocolTest {
 
     @LocalServerPort
@@ -51,6 +52,9 @@ class McpProtocolTest {
         assertThat(sanctions.annotations().readOnlyHint()).isTrue();
         McpSchema.Tool campaign = tools.stream().filter(t -> t.name().equals("launchCampaign")).findFirst().orElseThrow();
         assertThat(campaign.annotations().readOnlyHint()).isFalse();
+        // The idempotency key travels in _meta, not as a tool argument.
+        assertThat(((Map<?, ?>) campaign.inputSchema().get("properties")).keySet()).map(String::valueOf)
+                .containsExactlyInAnyOrder("budget", "channel", "audienceId", "creative");
     }
 
     @Test
@@ -60,6 +64,19 @@ class McpProtocolTest {
         assertThat(result.isError()).isFalse();
         assertThat(((McpSchema.TextContent) result.content().getFirst()).text())
                 .contains("\"found\":true").contains("\"status\":\"PENDING\"");
+    }
+
+    @Test
+    void launchCampaignHonoursTheIdempotencyKeyInMeta() {
+        Map<String, Object> meta = Map.of("com.beanvisionary/idempotency-key", "s1/r1/launchCampaign");
+        McpSchema.CallToolResult first = client.callTool(new McpSchema.CallToolRequest("launchCampaign", Map.of("budget", 500), meta));
+        McpSchema.CallToolResult again = client.callTool(new McpSchema.CallToolRequest("launchCampaign", Map.of("budget", 500), meta));
+
+        String firstText = ((McpSchema.TextContent) first.content().getFirst()).text();
+        String againText = ((McpSchema.TextContent) again.content().getFirst()).text();
+        String campaignId = firstText.replaceAll(".*\"campaignId\":\"(cmp_[A-Z0-9]+)\".*", "$1");
+        assertThat(firstText).contains("\"replayed\":false");
+        assertThat(againText).contains("\"campaignId\":\"" + campaignId + "\"").contains("\"replayed\":true");
     }
 
     @Test

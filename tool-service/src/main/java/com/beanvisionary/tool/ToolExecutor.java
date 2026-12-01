@@ -67,7 +67,7 @@ public class ToolExecutor {
         long start = System.nanoTime();
         ToolResultEvent result;
         try {
-            McpSchema.CallToolResult response = gateway.call(tool.get(), args);
+            McpSchema.CallToolResult response = gateway.call(tool.get(), args, ExecutionLedger.idempotencyKey(call));
             long latencyMs = (System.nanoTime() - start) / 1_000_000;
             result = Boolean.TRUE.equals(response.isError())
                     ? ToolResultEvent.of(call, Status.ERROR, null, text(response), latencyMs)

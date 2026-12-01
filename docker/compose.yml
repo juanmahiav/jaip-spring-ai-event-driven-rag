@@ -68,6 +68,10 @@ services:
       TRACING_EXPORT_ENABLED: "true"
       OTEL_TRACES_ENDPOINT: http://tempo:4318/v1/traces
       APP_CAMPAIGNS_MAX_BUDGET: ${APP_CAMPAIGNS_MAX_BUDGET:-10000}
+      # Campaigns launched with an idempotency key; on a volume so they survive restarts.
+      APP_CAMPAIGNS_STORE: /data/campaigns.json
+    volumes:
+      - mcp_data:/data
     ports:
       - "127.0.0.1:8091:8091"
 
@@ -219,4 +223,5 @@ services:
 
 volumes:
   qdrant_data: {}
+  mcp_data: {}
   ollama_data: {}

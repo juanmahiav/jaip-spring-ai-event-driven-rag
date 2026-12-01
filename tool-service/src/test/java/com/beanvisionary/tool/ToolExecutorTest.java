@@ -18,6 +18,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -70,7 +71,7 @@ class ToolExecutorTest {
         McpToolGateway.DiscoveredTool campaign = new McpToolGateway.DiscoveredTool(
                 Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN), mock(McpSyncClient.class));
         when(gateway.find("launchCampaign")).thenReturn(Optional.of(campaign));
-        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+        when(gateway.call(any(), anyMap(), anyString())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("{\"campaignId\":\"cmp_1\"}").isError(false).build());
         Map<String, Object> args = new HashMap<>();
         args.put("budget", 250);
@@ -79,7 +80,7 @@ class ToolExecutorTest {
         ToolResultEvent result = executor.execute(call("launchCampaign", args));
 
         assertThat(result.status()).isEqualTo(Status.SUCCESS);
-        verify(gateway).call(eq(campaign), eq(Map.of("budget", 250)));
+        verify(gateway).call(eq(campaign), eq(Map.of("budget", 250)), eq("s-1/r-1/launchCampaign"));
     }
 
     @Test
@@ -94,7 +95,7 @@ class ToolExecutorTest {
 
         assertThat(result.status()).isEqualTo(Status.REJECTED);
         verify(audit).record(eq(call), eq(ToolPolicy.SCHEMA_VIOLATION), any());
-        verify(gateway, never()).call(any(), anyMap());
+        verify(gateway, never()).call(any(), anyMap(), anyString());
     }
 
     @Test
@@ -110,13 +111,13 @@ class ToolExecutorTest {
         assertThat(result.status()).isEqualTo(Status.REJECTED);
         assertThat(result.error()).contains("includeCardNumber");
         verify(audit).record(eq(call), eq(ToolPolicy.UNEXPECTED_ARGUMENTS), any());
-        verify(gateway, never()).call(any(), anyMap());
+        verify(gateway, never()).call(any(), anyMap(), anyString());
     }
 
     @Test
     void theSameRequestIdInAnotherSessionIsAnotherRequest() {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
-        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+        when(gateway.call(any(), anyMap(), anyString())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("{\"orderId\":\"A1234\",\"found\":true}").isError(false).build());
         ToolCallEvent first = call("lookupOrder", Map.of("orderId", "A1234"));
         ToolCallEvent otherSession = new ToolCallEvent("r-1", "u-2", "s-2", "where is my order?", "lookupOrder",
@@ -125,7 +126,7 @@ class ToolExecutorTest {
         executor.execute(first);
         executor.execute(otherSession);
 
-        verify(gateway, times(2)).call(any(), anyMap());
+        verify(gateway, times(2)).call(any(), anyMap(), anyString());
         verify(audit, never()).record(any(), eq(ToolPolicy.DUPLICATE), any());
     }
 
@@ -137,14 +138,14 @@ class ToolExecutorTest {
         ToolResultEvent result = executor.execute(call);
 
         assertThat(result.status()).isEqualTo(Status.REJECTED);
-        verify(gateway, never()).call(any(), anyMap());
+        verify(gateway, never()).call(any(), anyMap(), anyString());
         verify(audit).record(eq(call), eq(ToolPolicy.SCHEMA_VIOLATION), any());
     }
 
     @Test
     void successfulCallsParseTheJsonTextContent() {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
-        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+        when(gateway.call(any(), anyMap(), anyString())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("{\"orderId\":\"A1234\",\"found\":true}").isError(false).build());
         ToolCallEvent call = call("lookupOrder", Map.of("orderId", "A1234"));
 
@@ -158,7 +159,7 @@ class ToolExecutorTest {
     @Test
     void aDuplicateCallForTheSameRequestReplaysTheResultWithoutRunningTheToolAgain() {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
-        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+        when(gateway.call(any(), anyMap(), anyString())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("{\"orderId\":\"A1234\",\"found\":true}").isError(false).build());
         ToolCallEvent call = call("lookupOrder", Map.of("orderId", "A1234"));
 
@@ -166,7 +167,7 @@ class ToolExecutorTest {
         ToolResultEvent second = executor.execute(call);
 
         assertThat(second).isEqualTo(first);
-        verify(gateway, times(1)).call(any(), anyMap());
+        verify(gateway, times(1)).call(any(), anyMap(), anyString());
         verify(audit).record(eq(call), eq(ToolPolicy.ALLOWED), eq(first));
         verify(audit).record(eq(call), eq(ToolPolicy.DUPLICATE), eq(first));
     }
@@ -174,7 +175,7 @@ class ToolExecutorTest {
     @Test
     void toolErrorsAreReportedAsErrors() {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
-        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+        when(gateway.call(any(), anyMap(), anyString())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("orderId must be one letter followed by 4-10 digits").isError(true).build());
 
         ToolResultEvent result = executor.execute(call("lookupOrder", Map.of("orderId", "x")));
@@ -187,7 +188,7 @@ class ToolExecutorTest {
     @Test
     void transportFailuresDoNotLeakExceptionMessages() {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
-        when(gateway.call(any(), anyMap())).thenThrow(new IllegalStateException("connection refused to 10.0.0.12:8091"));
+        when(gateway.call(any(), anyMap(), anyString())).thenThrow(new IllegalStateException("connection refused to 10.0.0.12:8091"));
 
         ToolResultEvent result = executor.execute(call("lookupOrder", Map.of("orderId", "A1234")));
 

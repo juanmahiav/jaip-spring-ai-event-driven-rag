@@ -17,7 +17,8 @@ Port 8082. The only component that executes tools. It sits between the model's t
      A `null` value of a declared argument counts as omitted, because models send nulls for optional arguments, and
      it is not sent to the server.
 4. If allowed, the tool is called with MCP `tools/call` inside an `mcp.tool.call` observation (span and timer per
-   tool and outcome). The W3C trace context is forwarded to the server (`McpTracingConfig`).
+   tool and outcome). The W3C trace context is forwarded to the server (`McpTracingConfig`), and the request `_meta`
+   carries the idempotency key `<sessionId>/<requestId>/<tool>` (`com.beanvisionary/idempotency-key`).
 5. `ToolAuditLog` writes one `ToolAuditEvent` per call, executed or rejected, as a JSON line on the `tool-audit`
    logger and on `ai.tool.audit.v1`.
 6. A `ToolResultEvent` (`SUCCESS`, `REJECTED` or `ERROR`, with latency) is published on `ai.tool.results.v2`, and
@@ -25,7 +26,8 @@ Port 8082. The only component that executes tools. It sits between the model's t
 
 Every call that reached the MCP server is recorded in the ledger for `app.tools.idempotency-ttl` (24 h), even when it
 failed, because a timed-out call may have run. The ledger is in memory: it is lost on restart and not shared between
-instances.
+instances. After a restart, `launchCampaign` still runs once per request because the MCP server honours the
+idempotency key; a read-only tool may run again, which has no side effect.
 
 Transport errors are reported without internal details (only the exception type).
 

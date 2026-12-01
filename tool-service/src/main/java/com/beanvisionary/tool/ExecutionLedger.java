@@ -21,8 +21,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * ({@code idempotentHint=false}).
  * <p>
  * Every call that reached the MCP server is recorded, including failures, because a timed-out call may still have
- * run. The ledger is in memory (one instance, lost on restart); a scaled-out deployment would need a shared store
- * or an idempotency key honoured by the tool server.
+ * run. The ledger is in memory (one instance, lost on restart). Its key is also sent to the MCP server as an
+ * idempotency key ({@link #idempotencyKey}), so a side-effecting tool that honours it ({@code launchCampaign}) still
+ * runs once when a call is redelivered after a restart.
  */
 @Component
 public class ExecutionLedger {
@@ -55,7 +56,12 @@ public class ExecutionLedger {
         entries.values().removeIf(e -> e.at().isBefore(threshold));
     }
 
+    /** {@code <sessionId>/<requestId>/<tool>}: one execution of a tool per request. */
+    public static String idempotencyKey(ToolCallEvent call) {
+        return RequestKeys.scope(call.sessionId(), call.requestId()) + "/" + call.tool();
+    }
+
     private static String key(ToolCallEvent call) {
-        return RequestKeys.scope(call.sessionId(), call.requestId()) + "|" + call.tool();
+        return idempotencyKey(call);
     }
 }

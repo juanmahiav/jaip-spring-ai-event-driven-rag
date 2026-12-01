@@ -27,9 +27,10 @@ import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
  * Accepts a chat request, validates it and publishes it on {@value com.beanvisionary.common.KafkaTopics#AI_REQUESTS}.
  * The answer is delivered asynchronously on the WebSocket topic returned in {@code subscription}.
  * <p>
- * Retrying with the same {@code requestId} is always safe: ai-service ignores requests it already answered and
- * tool-service runs a tool at most once per request. That is why a send whose acknowledgement did not arrive in time
- * is reported as {@code UNCONFIRMED} (504, it may still be delivered) rather than as a failure.
+ * A send whose acknowledgement did not arrive in time is reported as {@code UNCONFIRMED} (504, it may still be
+ * delivered) rather than as a failure, so the client can retry with the same {@code requestId}: ai-service ignores
+ * requests it already answered, tool-service runs a tool at most once per request and {@code launchCampaign} honours
+ * a persistent idempotency key. The limits of that guarantee are described in {@code docs/modules/edge-gateway.md}.
  */
 @RestController
 @RequestMapping("/api/chat")

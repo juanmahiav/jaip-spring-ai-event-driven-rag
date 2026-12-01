@@ -27,6 +27,8 @@ import java.util.Optional;
 public class McpToolGateway {
 
     private static final Logger log = LoggerFactory.getLogger(McpToolGateway.class);
+    /** Request {@code _meta} entry with the idempotency key; side-effecting tools such as launchCampaign honour it. */
+    static final String IDEMPOTENCY_KEY_META = "com.beanvisionary/idempotency-key";
 
     private final List<McpSyncClient> clients;
     private final Duration catalogTtl;
@@ -78,14 +80,18 @@ public class McpToolGateway {
     /**
      * Calls the tool inside an {@code mcp.tool.call} observation: one span per call (child of the Kafka listener
      * span, propagated to the MCP server) and a timer tagged with the tool name and outcome.
+     *
+     * @param idempotencyKey sent in the request {@code _meta}, so the server can run a side effect at most once per
+     *                       key even if tool-service lost its ledger (restart)
      */
-    public McpSchema.CallToolResult call(DiscoveredTool tool, Map<String, Object> args) {
+    public McpSchema.CallToolResult call(DiscoveredTool tool, Map<String, Object> args, String idempotencyKey) {
         Observation observation = Observation.createNotStarted("mcp.tool.call", observations)
                 .contextualName("mcp tools/call " + tool.tool().name())
                 .lowCardinalityKeyValue("tool", tool.tool().name())
                 .lowCardinalityKeyValue("outcome", "exception");
         return observation.observe(() -> {
-            McpSchema.CallToolResult result = tool.client().callTool(new McpSchema.CallToolRequest(tool.tool().name(), args));
+            McpSchema.CallToolResult result = tool.client().callTool(new McpSchema.CallToolRequest(tool.tool().name(),
+                    args, Map.of(IDEMPOTENCY_KEY_META, idempotencyKey)));
             observation.lowCardinalityKeyValue("outcome", Boolean.TRUE.equals(result.isError()) ? "tool_error" : "success");
             return result;
         });

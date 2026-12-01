@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (audited as `duplicate` on replay). Requests are identified by session and `requestId`; reusing an id in the same
   session for a different question is rejected (`409 REJECTED_REQUEST_ID_REUSED`). `POST /api/chat` answers
   `504 UNCONFIRMED` when the broker did not acknowledge in time, so clients can retry with the same `requestId`.
+- **Idempotent side effects**: tool-service sends an idempotency key (`<sessionId>/<requestId>/<tool>`) in the MCP
+  request `_meta`; `launchCampaign` records campaigns by key in a file on the `mcp_data` volume, so a redelivered
+  call after a restart returns the same campaign (`replayed: true`) instead of scheduling another.
 - `docker/check-compose-env.py` (run in CI) checks that compose passes every setting the services read.
 - **Citations**: final answers include the ids of the retrieved documents; `vector-service` keeps a stable
   `source_id` per document and upserts are idempotent.

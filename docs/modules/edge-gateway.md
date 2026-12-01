@@ -19,8 +19,17 @@ the browser over STOMP/WebSocket. It also serves the demo UI at `/`.
 | 503 | `UNAVAILABLE` | Kafka rejected the record |
 | 504 | `UNCONFIRMED` | no acknowledgement within 5 s; the request may still be processed |
 
-Retrying with the same `requestId` is safe in every case: ai-service ignores a request it already answered and
-tool-service runs a tool at most once per request.
+After a `504`, retry with the same `requestId` and the same question. What protects a retry (or a Kafka redelivery):
+
+- ai-service ignores a request it already answered (`ProcessedRequests`, 1 h);
+- tool-service replays a tool it already ran for the request instead of calling it again (`ExecutionLedger`, 24 h);
+- `launchCampaign`, the only tool with a side effect, receives an idempotency key (`<sessionId>/<requestId>/<tool>`)
+  in the MCP request `_meta` and records campaigns by key in a file on a Docker volume, so it schedules one campaign
+  per request even after tool-service or mcp-server restarts.
+
+Limits: the first two registries are in memory and per instance. After an ai-service restart a retried request is
+answered again (a second answer, never a second campaign), and after a tool-service restart a read-only tool may run
+again.
 
 Request ids are scoped by session: the same `requestId` sent from two sessions is two requests. Within a session the
 gateway remembers which question each id was used for (`RequestTracker`, `app.dedup.ttl`, 1 h after its last use): a

@@ -7,3 +7,6 @@
 
 # Timestamped evaluation runs; baseline-*.md and latest.md are versioned
 eval/reports/rag-eval-*
+
+# Campaign store written by mcp-server when it runs outside Docker
+campaigns.json

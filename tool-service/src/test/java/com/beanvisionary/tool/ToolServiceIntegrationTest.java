@@ -64,7 +64,7 @@ class ToolServiceIntegrationTest {
     void executesAllowedToolsAndAuditsTheCall() {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(new McpToolGateway.DiscoveredTool(
                 Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER), mock(McpSyncClient.class))));
-        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+        when(gateway.call(any(), anyMap(), anyString())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("{\"orderId\":\"A1234\",\"found\":true}").isError(false).build());
         String requestId = publish("lookupOrder", Map.of("orderId", "A1234"));
 
@@ -85,7 +85,7 @@ class ToolServiceIntegrationTest {
     void aRedeliveredCallIsNotExecutedTwice() {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(new McpToolGateway.DiscoveredTool(
                 Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER), mock(McpSyncClient.class))));
-        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+        when(gateway.call(any(), anyMap(), anyString())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("{\"orderId\":\"B7788\",\"found\":true}").isError(false).build());
         String requestId = publish("lookupOrder", Map.of("orderId", "B7788"));
         awaitRecord(KafkaTopics.AI_TOOL_RESULTS, ToolResultEvent.class, requestId);
@@ -96,7 +96,7 @@ class ToolServiceIntegrationTest {
 
         assertThat(audits).extracting(a -> ((ToolAuditEvent) a).decision())
                 .containsExactly(ToolPolicy.ALLOWED, ToolPolicy.DUPLICATE);
-        verify(gateway, times(1)).call(any(), anyMap());
+        verify(gateway, times(1)).call(any(), anyMap(), anyString());
     }
 
     @Test

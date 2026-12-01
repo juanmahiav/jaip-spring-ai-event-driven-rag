@@ -20,7 +20,8 @@ RUN --mount=type=cache,target=/root/.m2,sharing=locked \
  && java -Djarmode=tools -jar app.jar extract --layers --launcher --destination extracted
 
 FROM eclipse-temurin:21-jre
-RUN useradd --system --uid 10001 --no-create-home app
+# /data holds the campaign store; a new named volume mounted there inherits its owner.
+RUN useradd --system --uid 10001 --no-create-home app && mkdir /data && chown app /data
 WORKDIR /app
 COPY --from=build /workspace/extracted/dependencies/ ./
 COPY --from=build /workspace/extracted/spring-boot-loader/ ./
