@@ -1014,7 +1014,7 @@
         "type": "tempo",
         "uid": "tempo"
       },
-      "description": "One trace per chat request: edge-gateway -> Kafka -> ai-service -> Kafka -> tool-service -> MCP server -> ai-service -> edge-gateway. Click a trace id to open it.",
+      "description": "One trace per chat request: edge-gateway -> Kafka -> ai-service -> Kafka -> tool-service -> MCP server -> ai-service -> edge-gateway. Click a trace id to open it (sign in first: opening a trace uses Explore, which the anonymous viewer cannot use).",
       "gridPos": {
         "h": 9,
         "w": 24,

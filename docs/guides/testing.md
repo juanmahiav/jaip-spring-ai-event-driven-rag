@@ -66,5 +66,71 @@ EVAL_ANSWERS=true EVAL_ANSWER_VARIANT="nomic-embed-text (no prefix, v0.2.0 defau
 
 ## Manual end-to-end check
 
-With the compose stack up, open <http://localhost:8083> and run the scenarios of the README, then look at the
-*Event-driven RAG* dashboard and the trace of the request in Grafana (Explore → Tempo).
+Needs Docker and Ollama with `gpt-oss:20b` and `qwen3-embedding:0.6b`
+([Quickstart](../../README.md#quickstart)).
+
+1. Build and start the stack from the branch under test:
+
+   ```bash
+   docker compose -f docker/compose.yml up -d --build
+   ```
+
+   Wait until every service is `healthy` and `kb-seed` has `Exited (0)`:
+
+   ```bash
+   docker compose -f docker/compose.yml ps -a
+   ```
+
+2. Open <http://localhost:8083>, press **Connect** and ask each question as a full sentence (there is no conversation
+   memory, so *"the same with 50000 dollars"* is not a valid follow-up):
+
+   | Question | Expected |
+   |---|---|
+   | What is the refund policy? | streamed answer, `Sources: doc:refund-policy` |
+   | ¿Cuánto cuesta el envío exprés? | answer in Spanish, cites `doc:shipping-policy` |
+   | Is John Danger on the sanctions list? | fixed `**SANCTIONS MATCH FOUND**` verdict |
+   | Is Jane on the sanctions list? | `**NO SANCTIONS MATCH**` (a partial name is not a hit) |
+   | What is the status of order A1234? | `lookupOrder` over MCP, answer written by a second model pass |
+   | What is a marketing funnel? | plain answer, no tool call |
+   | Schedule a Facebook campaign for audience 7 with a budget of 2500 dollars and creative CR-1 | `SCHEDULED` campaign with its id |
+   | The same sentence with 50000 dollars | no campaign: the model declines citing `doc:campaign-approval`, or the MCP server rejects the budget and the audit record has `status: ERROR` |
+
+   Questions are processed one at a time, so questions sent in a row wait for the previous answers.
+
+3. Check the audit trail, one record per tool call with its decision and trace id:
+
+   ```bash
+   docker compose -f docker/compose.yml logs tool-service | grep tool-audit
+   ```
+
+4. Check the allowlist: add `APP_TOOLS_ALLOWED=checkSanctionsList,lookupOrder` to `docker/.env`, recreate the
+   services that read it and ask for a campaign again. No tool call is made. Remove the line and recreate them
+   afterwards.
+
+   ```bash
+   docker compose -f docker/compose.yml up -d ai-service tool-service
+   ```
+
+5. Inspect the MCP server: `tools/list` should show the three tools with their schemas and annotations.
+
+   ```bash
+   npx @modelcontextprotocol/inspector
+   ```
+
+   Connect to `http://localhost:8091/mcp` with the *Streamable HTTP* transport.
+
+6. Check observability:
+   - <http://localhost:9090/targets>: the five services and Tempo are `UP`.
+   - <http://localhost:3000>: the *Event-driven RAG* dashboard shows the requests you sent.
+   - Sign in at <http://localhost:3000/login> as `admin` / `admin` (opening a trace uses Explore, which the anonymous
+     viewer cannot use), then click a trace id in the *Traces* row, or search for one from the audit log in
+     Explore → Tempo. The trace shows every hop of the request, and the **Node graph** section draws the path as a
+     graph. See [Following a request](../../README.md#following-a-request).
+
+7. Stop the stack:
+
+   ```bash
+   docker compose -f docker/compose.yml down
+   ```
+
+   The Qdrant documents stay in their volume; `down -v` deletes it too.

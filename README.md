@@ -132,8 +132,8 @@ sequenceDiagram
 | URL | What |
 |---|---|
 | <http://localhost:8083> | Demo UI (edge-gateway) |
-| <http://localhost:3000> | Grafana: *Event RAG → Event-driven RAG* dashboard, Tempo traces (anonymous viewer) |
-| <http://localhost:9090> | Prometheus |
+| <http://localhost:3000> | Grafana: *Event RAG → Event-driven RAG* dashboard (anonymous viewer); sign in as `admin` / `admin` to open traces ([why](#following-a-request)) |
+| <http://localhost:9090> | Prometheus (<http://localhost:9090/targets>: the five services and Tempo should be `UP`) |
 | <http://localhost:8091/mcp> | MCP endpoint (streamable HTTP) |
 
 All ports are bound to `127.0.0.1`. The stack is a local demo with no authentication.
@@ -160,6 +160,10 @@ Send requests from the UI or with `curl`; answers arrive on the WebSocket topic 
 curl -s -X POST localhost:8083/api/chat -H 'Content-Type: application/json' -d '{"sessionId":"demo","query":"How many days do I have to get a full refund?"}'
 ```
 
+Each request is answered on its own: there is no conversation memory, so a follow-up must repeat the details
+(*"the same with 50000 dollars"* does not know which campaign it refers to). Requests are processed one at a time
+(`ai.requests.v1` has one partition), so questions sent in a row wait for the previous answers.
+
 **Scenario 1 – no tool needed (RAG).** *"How many days do I have to get a full refund?"* or *"¿Cuánto cuesta el envío
 exprés?"*. The answer is streamed, `toolCalls` is empty and `citations` lists the documents used, e.g.
 `["doc:refund-policy"]`.
@@ -170,11 +174,41 @@ exprés?"*. The answer is streamed, `toolCalls` is empty and `citations` lists t
 `toolCalls: [{"name":"checkSanctionsList","args":{"name":"John Danger"}}]`.
 
 Other tools: *"What is the status of order A1234?"* (`lookupOrder`, answer written by a second model pass) and
-*"Schedule a Facebook campaign for audience 7 with a budget of 2500 dollars and creative CR-1"* (`launchCampaign`;
-budgets above `APP_CAMPAIGNS_MAX_BUDGET` are refused by the MCP server).
+*"Schedule a Facebook campaign for audience 7 with a budget of 2500 dollars and creative CR-1"* (`launchCampaign`,
+answer with the id of the `SCHEDULED` campaign).
 
-Inspect the MCP server directly with any MCP client, e.g. [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
-pointed at `http://localhost:8091/mcp` (transport: streamable HTTP).
+**Scenario 3 – a governed refusal.** The same campaign request with *"a budget of 50000 dollars"* (repeat the whole
+sentence) does not launch a campaign. Depending on the model, either it declines and cites the approval rule in
+`doc:campaign-approval`, or it proposes `launchCampaign` and the MCP server rejects the budget (above
+`APP_CAMPAIGNS_MAX_BUDGET`, 10000): the answer says the tool failed and the audit record has `status: ERROR`.
+
+**Audit trail.** Every tool call, executed or rejected, leaves one JSON record with its policy decision and trace id:
+
+```bash
+docker compose -f docker/compose.yml logs tool-service | grep tool-audit
+```
+
+The same records are published on `ai.tool.audit.v1` (stop with Ctrl+C):
+
+```bash
+docker compose -f docker/compose.yml exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic ai.tool.audit.v1 --from-beginning
+```
+
+**Allowlist.** Set `APP_TOOLS_ALLOWED=checkSanctionsList,lookupOrder` in `docker/.env` and recreate the two services
+that read it:
+
+```bash
+docker compose -f docker/compose.yml up -d ai-service tool-service
+```
+
+The model no longer sees `launchCampaign`, so a campaign request gets no tool call; a call that reached `tool-service`
+anyway would be rejected and audited as `not_allowlisted`. Remove the line and recreate the services to restore the
+three tools.
+
+**MCP.** Inspect the MCP server directly with any MCP client, e.g.
+[MCP Inspector](https://github.com/modelcontextprotocol/inspector) (`npx @modelcontextprotocol/inspector`) pointed at
+`http://localhost:8091/mcp` with the *Streamable HTTP* transport: `tools/list` shows the three tools with their JSON
+schemas and annotations.
 
 ## Observability
 
@@ -190,6 +224,22 @@ pointed at `http://localhost:8091/mcp` (transport: streamable HTTP).
   context in record headers, and `tool-service` forwards the W3C `traceparent` header to the MCP server, so one trace
   shows `edge-gateway → ai-service (Qdrant, embedding, LLM) → tool-service → mcp-server → ai-service → edge-gateway`.
   Logs include the trace id.
+
+### Following a request
+
+Each question is one trace in Tempo, from `POST /api/chat` to the WebSocket push: the Kafka hops, retrieval, each
+model pass and the MCP call. To open it:
+
+1. Sign in at <http://localhost:3000/login> as `admin` / `admin` (Grafana's default account; it asks for a new
+   password, which can be skipped). Opening a trace uses Explore, which Grafana only allows to editors, and anonymous
+   visitors are viewers: without signing in, a click on a trace id goes back to the home dashboard.
+2. In the *Traces* row of the dashboard, click a trace id. Alternatively, open Explore → Tempo and search for the
+   trace id of an audit record or a log line.
+3. The trace view shows the span timeline and, under **Node graph**, the path of that request as a graph with the
+   time spent in each step.
+
+Compose keeps no Grafana volume: a changed password survives `stop` and `start`, but after `down` the account is
+`admin` / `admin` again.
 
 ## Governance and LLMOps
 
@@ -293,7 +343,10 @@ eval/            questions, runner script, reports
 
 This is a portfolio project, not a production system:
 
-- No authentication or authorization on the gateway, the MCP endpoint or the dashboards.
+- No authentication or authorization on the gateway or the MCP endpoint; Grafana allows anonymous viewers and keeps
+  its default `admin` account.
+- No conversation memory: each request is answered from its own retrieval and a single prompt, so follow-up questions
+  must repeat the details.
 - One partition per topic, and the idempotency registries (processed requests in `ai-service`, executed tools in
   `tool-service`) are in memory: they are lost on restart and not shared. Scaling out would need keyed partitioning
   and a persistent idempotency store, or an idempotency key honoured by the tool server.

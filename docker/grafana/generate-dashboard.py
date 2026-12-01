@@ -126,7 +126,7 @@ y += 8
 row("Traces")
 panels.append({
     "type": "table", "title": "Recent chat requests (Tempo)", "id": next_id(), "datasource": TEMPO,
-    "description": "One trace per chat request: edge-gateway -> Kafka -> ai-service -> Kafka -> tool-service -> MCP server -> ai-service -> edge-gateway. Click a trace id to open it.",
+    "description": "One trace per chat request: edge-gateway -> Kafka -> ai-service -> Kafka -> tool-service -> MCP server -> ai-service -> edge-gateway. Click a trace id to open it (sign in first: opening a trace uses Explore, which the anonymous viewer cannot use).",
     "gridPos": {"h": 9, "w": 24, "x": 0, "y": y},
     "targets": [{"datasource": TEMPO, "refId": "A", "queryType": "traceql", "limit": 20,
                  "query": "{ resource.service.name = \"edge-gateway\" && name = \"http post /api/chat\" }"}],
