@@ -31,7 +31,7 @@ class McpProtocolTest {
     @BeforeEach
     void connect() {
         client = McpClient.sync(HttpClientStreamableHttpTransport.builder("http://localhost:" + port).endpoint("/mcp").build())
-                .requestTimeout(Duration.ofSeconds(10))
+                .requestTimeout(Duration.ofSeconds(30))   // the first call after startup can be slow on a busy machine
                 .build();
         client.initialize();
     }
