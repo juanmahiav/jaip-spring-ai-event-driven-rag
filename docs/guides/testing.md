@@ -95,7 +95,8 @@ Needs Docker and Ollama with `gpt-oss:20b` and `qwen3-embedding:0.6b`
    | Schedule a Facebook campaign for audience 7 with a budget of 2500 dollars and creative CR-1 | `SCHEDULED` campaign with its id |
    | The same sentence with 50000 dollars | no campaign: the model declines citing `doc:campaign-approval`, or the MCP server rejects the budget and the audit record has `status: ERROR` |
 
-   Questions are processed one at a time, so questions sent in a row wait for the previous answers.
+   Each question gets its own answer card. Answers can arrive in another order than the questions were sent: a
+   question that needs a tool is answered after the next plain question when both are sent in a row.
 
 3. Check the audit trail, one record per tool call with its decision and trace id:
 

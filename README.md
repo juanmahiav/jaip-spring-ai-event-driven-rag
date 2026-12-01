@@ -160,9 +160,14 @@ Send requests from the UI or with `curl`; answers arrive on the WebSocket topic 
 curl -s -X POST localhost:8083/api/chat -H 'Content-Type: application/json' -d '{"sessionId":"demo","query":"How many days do I have to get a full refund?"}'
 ```
 
-Each request is answered on its own: there is no conversation memory, so a follow-up must repeat the details
-(*"the same with 50000 dollars"* does not know which campaign it refers to). Requests are processed one at a time
-(`ai.requests.v1` has one partition), so questions sent in a row wait for the previous answers.
+A client that sends its own `requestId` (unique per question within its session) can retry it after a `504` without
+a second answer or campaign; the UI does this. Each request is answered on its own: there is no conversation memory,
+so a follow-up must repeat the details (*"the same with 50000 dollars"* does not know which campaign it refers to).
+
+Answers can arrive in another order than the questions were sent. ai-service takes one request at a time
+(`ai.requests.v1` has one partition), but a request that needs a tool frees it once the tool call is published, so
+the next question can stream its answer before the tool answer of the previous one arrives. Every reply carries its
+`requestId`, and the UI shows one answer card per question.
 
 **Scenario 1 – no tool needed (RAG).** *"How many days do I have to get a full refund?"* or *"¿Cuánto cuesta el envío
 exprés?"*. The answer is streamed, `toolCalls` is empty and `citations` lists the documents used, e.g.

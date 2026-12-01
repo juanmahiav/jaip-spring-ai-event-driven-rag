@@ -2,134 +2,185 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Event RAG Chat Demo (SockJS focus)</title>
+  <title>Event RAG Chat Demo</title>
   <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 1.5rem; }
-    #log { border: 1px solid #ccc; padding: .75rem; height: 340px; overflow-y: auto; background: #fafafa; white-space: pre-line; }
-    #response { border: 1px solid #0a5; padding: .75rem; margin-top: 1rem; background: #e8f5e9; white-space: pre-line; }
-    .partial { color: #555; font-style: italic; }
-    .final { color: #0a5; font-weight: 600; }
-    .meta { font-size: .7rem; opacity: .65; }
-    .error { color: #b00020; font-weight: 600; }
-    label { display:block; margin-top: .75rem; }
+    body { font-family: system-ui, sans-serif; margin: 1.5rem; max-width: 60rem; }
+    label { display: block; margin-top: .75rem; }
     input[type=text] { width: 440px; }
     button { margin-top: 1rem; }
+    #answers { display: flex; flex-direction: column; gap: .75rem; margin-top: .5rem; }
+    .card { border: 1px solid #ccc; border-radius: 6px; padding: .6rem .75rem; background: #f8fbff; }
+    .card.done { border-color: #0a5; background: #f1f9f2; }
+    .card.failed { border-color: #b00020; background: #fdf3f4; }
+    .question { font-weight: 600; }
+    .text { white-space: pre-wrap; margin-top: .4rem; }
+    .text.streaming { color: #444; }
+    .meta { font-size: .75rem; opacity: .7; margin-top: .4rem; }
+    .status { font-size: .8rem; margin-top: .4rem; }
+    .card.failed .status { color: #b00020; font-weight: 600; }
+    .card button { margin-top: .4rem; }
+    #log { border: 1px solid #ddd; padding: .5rem; height: 160px; overflow-y: auto; background: #fafafa;
+           font-size: .75rem; white-space: pre-line; }
   </style>
 </head>
 <body>
-<h2>Event-Driven RAG Chat (SockJS)</h2>
-<p>Connect → Send query → the answer streams below. Try: <em>What is the refund policy?</em>, <em>Is John Danger on the sanctions list?</em>, <em>What is the status of order A1234?</em></p>
+<h2>Event-Driven RAG Chat</h2>
+<p>Connect, then send questions. Each question gets its own answer card; answers can arrive in any order (a tool call
+  takes longer than a plain answer). Try: <em>What is the refund policy?</em>, <em>Is John Danger on the sanctions
+  list?</em>, <em>What is the status of order A1234?</em></p>
 <section>
   <label>Session ID <input id="sessionId" type="text" value="session-1"/></label>
   <label>User ID <input id="userId" type="text" value="user-1"/></label>
   <label>Query <input id="query" type="text" value="What is the refund policy?"/></label>
-  <button id="connectBtn">Connect (SockJS)</button>
+  <button id="connectBtn">Connect</button>
   <button id="sendBtn" disabled>Send Query</button>
 </section>
-<h3>Stream Log</h3>
+
+<h3>Answers</h3>
+<div id="answers"></div>
+
+<h3>Log</h3>
 <div id="log">(idle)</div>
 
-<h3>Real-time Response</h3>
-<div id="response" style="border: 1px solid #ccc; padding: .75rem; min-height: 100px; overflow-y: auto; background: #f0f8ff; white-space: pre-wrap;"></div>
 <script>
 let stompClient = null;
-let connected = false;
-let currentResponse = '';
+let sessionId = null;   // fixed at connect time: replies are delivered to the session topic subscribed then
+const requests = new Map();   // requestId -> { question, card, textEl, statusEl, retryBtn, text, done }
 
-function log(line, cls) {
+function log(line) {
   const c = document.getElementById('log');
+  if (c.textContent === '(idle)') c.textContent = '';
   const div = document.createElement('div');
-  if (cls) div.className = cls;
   div.textContent = new Date().toISOString() + ' | ' + line;
   c.appendChild(div);
   c.scrollTop = c.scrollHeight;
 }
 
-function updateResponseBox(content) {
-  const responseBox = document.getElementById('response');
-  if (responseBox) {
-    responseBox.textContent = content;
-  }
+/** A new id per question; a retry of the same question reuses it so the services can deduplicate. */
+function newRequestId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
-function connectSock() {
-  if (connected) { log('Already connected','meta'); return; }
-  const sessionId = document.getElementById('sessionId').value || 'default';
-  log('Creating SockJS("/ws-sockjs") instance','meta');
-  const sock = new SockJS('/ws-sockjs');
-  sock.onopen = () => log('SockJS raw connection open','meta');
-  sock.onclose = e => log('SockJS closed: ' + JSON.stringify(e),'meta');
-  sock.onerror = e => log('SockJS error (raw): ' + e,'partial');
-  stompClient = Stomp.over(sock);
-  stompClient.debug = msg => log('[STOMP] ' + msg,'meta');
-  log('Calling STOMP connect','meta');
-  stompClient.connect({}, frame => {
-    connected = true;
-    log('STOMP connected: ' + frame,'meta');
+function createCard(requestId, question) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const q = document.createElement('div');
+  q.className = 'question';
+  q.textContent = question;
+  const textEl = document.createElement('div');
+  textEl.className = 'text streaming';
+  const statusEl = document.createElement('div');
+  statusEl.className = 'status';
+  const metaEl = document.createElement('div');
+  metaEl.className = 'meta';
+  metaEl.textContent = 'request ' + requestId;
+  const retryBtn = document.createElement('button');
+  retryBtn.textContent = 'Retry (same request id)';
+  retryBtn.hidden = true;
+  retryBtn.addEventListener('click', () => post(requestId));
+  card.append(q, textEl, statusEl, retryBtn, metaEl);
+  document.getElementById('answers').appendChild(card);
+  const entry = { question, card, textEl, statusEl, metaEl, retryBtn, text: '', done: false };
+  requests.set(requestId, entry);
+  return entry;
+}
+
+function setStatus(entry, text, failed, retry) {
+  entry.statusEl.textContent = text;
+  entry.card.classList.toggle('failed', !!failed);
+  entry.retryBtn.hidden = !retry;
+}
+
+/** Routes a reply to the card of its request; late partials and repeated finals are ignored. */
+function onReply(payload) {
+  const requestId = payload.requestId;
+  let entry = requests.get(requestId);
+  if (!entry) entry = createCard(requestId, '(question sent from another page of this session)');
+  const answer = payload.answer || '';
+  if (answer.startsWith('[partial]')) {
+    if (entry.done) return;
+    entry.text += answer.substring('[partial]'.length);   // partials carry only the new text
+    entry.textEl.textContent = entry.text;
+    setStatus(entry, 'streaming…', false, false);
+    return;
+  }
+  if (entry.done) { log('Ignored a repeated final answer for ' + requestId); return; }
+  entry.done = true;
+  entry.text = answer;
+  entry.textEl.textContent = answer;
+  entry.textEl.classList.remove('streaming');
+  entry.card.classList.add('done');
+  setStatus(entry, '', false, false);
+  const details = ['request ' + requestId];
+  if (payload.citations && payload.citations.length) details.push('sources: ' + payload.citations.join(', '));
+  if (payload.toolCalls && payload.toolCalls.length) {
+    details.push('tool calls: ' + payload.toolCalls.map(t => t.name + ' ' + JSON.stringify(t.args)).join('; '));
+  }
+  entry.metaEl.textContent = details.join(' · ');
+}
+
+function connect() {
+  if (stompClient) { log('Already connected'); return; }
+  sessionId = document.getElementById('sessionId').value.trim() || 'default';
+  document.getElementById('sessionId').readOnly = true;
+  stompClient = Stomp.over(new SockJS('/ws-sockjs'));
+  stompClient.debug = null;
+  stompClient.connect({}, () => {
     const destination = '/topic/replies.' + sessionId;
-    log('Subscribing ' + destination,'meta');
+    log('Connected; subscribed to ' + destination);
     stompClient.subscribe(destination, m => {
       try {
-        const payload = JSON.parse(m.body);
-        const ans = payload.answer || '';
-        if (ans.startsWith('[partial]')) {
-          // Streaming chunks carry only the new text (delta).
-          currentResponse += ans.substring('[partial]'.length);
-          updateResponseBox(currentResponse);
-        } else {
-          log(ans,'final');
-          if (payload.toolCalls && payload.toolCalls.length) {
-            log('Tool calls: ' + JSON.stringify(payload.toolCalls),'meta');
-          }
-          if (payload.citations && payload.citations.length) {
-            log('Sources: ' + payload.citations.join(', '),'meta');
-          }
-          currentResponse = ans;
-          updateResponseBox(currentResponse);
-        }
-      } catch (e) { 
-        log('Bad JSON: ' + m.body,'partial');
-
-        updateResponseBox(m.body);
+        onReply(JSON.parse(m.body));
+      } catch (e) {
+        log('Unreadable reply: ' + m.body);
       }
     });
     document.getElementById('sendBtn').disabled = false;
   }, err => {
-    log('STOMP connect error: ' + err,'partial');
+    log('Connection error: ' + err);
+    stompClient = null;
+    document.getElementById('sessionId').readOnly = false;
   });
 }
 
-document.getElementById('connectBtn').addEventListener('click', connectSock);
-
-document.getElementById('sendBtn').addEventListener('click', () => {
-  if (!connected) return log('Not connected','partial');
-  const query = document.getElementById('query').value.trim();
-  if (!query) return;
+/** Publishes the question of a card; a retry sends the same requestId and question again. */
+function post(requestId) {
+  const entry = requests.get(requestId);
   const userId = document.getElementById('userId').value.trim() || 'user-1';
-  const sessionId = document.getElementById('sessionId').value.trim() || 'default';
-  
-  currentResponse = '';
-  updateResponseBox('');
-  
-  log('POST /api/chat','meta');
+  setStatus(entry, 'sending…', false, false);
   fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, sessionId, query })
+    body: JSON.stringify({ requestId, userId, sessionId, query: entry.question })
   }).then(async r => {
-      const body = await r.json().catch(() => ({}));
-      if (r.ok) {
-        log('Queued request: ' + body.requestId,'meta');
-      } else if (body.status === 'UNCONFIRMED') {
-        log('Request ' + body.requestId + ' not confirmed by the broker yet (HTTP ' + r.status
-            + '); it may still be answered. Retrying with the same requestId is safe.','error');
-      } else {
-        log('Request rejected (HTTP ' + r.status + '): ' + (body.status || r.statusText),'error');
-      }
-    })
-    .catch(e => log('Ingest error: ' + e,'error'));
+    const body = await r.json().catch(() => ({}));
+    if (entry.done) return;
+    if (r.ok) {
+      setStatus(entry, entry.text ? 'streaming…' : 'queued, waiting for the answer…', false, false);
+    } else if (body.status === 'UNCONFIRMED') {
+      setStatus(entry, 'Not confirmed by the broker yet (HTTP 504): the answer may still arrive. '
+          + 'Retrying sends the same request id, so it is not processed twice.', true, true);
+    } else if (body.status === 'UNAVAILABLE') {
+      setStatus(entry, 'The message broker is unavailable (HTTP 503); the question was not sent.', true, true);
+    } else {
+      setStatus(entry, 'Rejected (HTTP ' + r.status + '): ' + (body.status || r.statusText), true, false);
+    }
+  }).catch(e => setStatus(entry, 'No response from the gateway (' + e + '); the question may or may not have '
+      + 'been sent. Retrying sends the same request id.', true, true));
+}
+
+document.getElementById('connectBtn').addEventListener('click', connect);
+document.getElementById('sendBtn').addEventListener('click', () => {
+  if (!stompClient) return log('Not connected');
+  const question = document.getElementById('query').value.trim();
+  if (!question) return;
+  const requestId = newRequestId();
+  createCard(requestId, question);
+  post(requestId);
 });
 </script>
 </body>
