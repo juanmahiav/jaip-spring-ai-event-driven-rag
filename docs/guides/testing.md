@@ -21,7 +21,7 @@ deterministic hashing model.
 | vector-service | `VectorServiceIntegrationTest` | Testcontainers Qdrant: idempotent upsert by source id, search returns source ids |
 | edge-gateway | `ChatIngestControllerTest`, `ResponseConsumerTest`, `CorsTest` | validation, session sanitising, retry vs reused request id (`409`), unconfirmed vs failed sends (also failing before the send), final answer forwarded once per request, CORS preflight (MockMvc) |
 | common | `ToolCallEventTest` | unit: null argument values |
-| rag-eval | `MetricsTest` | unit: retrieval and answer metrics, dataset integrity |
+| rag-eval | `MetricsTest`, `ReportRendererTest` | unit: retrieval and answer metrics, dataset integrity, re-rendering (output path, recorded environment) |
 
 Test doubles: [`ScriptedChatModel`](../../ai-service/src/test/java/com/beanvisionary/ai/support/ScriptedChatModel.java)
 returns scripted text, tool calls or errors and records the prompts it receives;
@@ -50,12 +50,16 @@ docker compose -f docker/compose.yml up -d qdrant
 EVAL_ANSWERS=true eval/run-eval.sh
 ```
 
-It writes `eval/reports/latest.md`, a timestamped report and the raw results (`rag-eval-*.json`). After a change to
-the metrics, a report can be regenerated from the raw results of a run without calling Ollama or Qdrant:
+It writes `eval/reports/latest.md`, a timestamped report and the raw results (`rag-eval-*.json`, with the run time
+and environment). After a change to the metrics, a report can be regenerated from the raw results of a run; this
+reads only the file (no Ollama or Qdrant connection) and keeps the environment recorded with the run:
 
 ```bash
 java -jar rag-eval/target/rag-eval-0.3.0.jar --eval.render-from=eval/reports/rag-eval-20261130-0723.json --eval.render-to=eval/reports/latest.md
 ```
+
+Without `--eval.render-to` the report is written next to the raw file with the `.md` extension; an output path that
+is the raw file itself is refused. Raw results saved before the environment was stored show it as *not recorded*.
 
 `EVAL_ANSWER_VARIANT` and `EVAL_ANSWER_THRESHOLD` evaluate
 answers with another embedding configuration, e.g. the v0.2.0 baseline:

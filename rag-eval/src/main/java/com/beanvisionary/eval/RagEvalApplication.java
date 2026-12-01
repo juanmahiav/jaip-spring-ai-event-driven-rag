@@ -2,21 +2,19 @@ package com.beanvisionary.eval;
 
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.web.client.RestClient;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -34,7 +32,9 @@ public class RagEvalApplication {
         System.exit(SpringApplication.exit(SpringApplication.run(RagEvalApplication.class, args)));
     }
 
+    /** Lazy: render mode works offline and must not open a connection (the client checks the server version). */
     @Bean
+    @Lazy
     QdrantClient qdrantClient(EvalProperties props) {
         return new QdrantClient(QdrantGrpcClient.newBuilder(props.qdrantHost(), props.qdrantPort(), false).build());
     }
@@ -43,16 +43,18 @@ public class RagEvalApplication {
     public record StoredRun(String startedAt, Map<String, String> environment, EvalRunner.Run run) {
     }
 
+    /** The runner (and the Qdrant client it needs) is only created for a fresh evaluation, not in render mode. */
     @Bean
-    CommandLineRunner evaluate(EvalRunner runner, EvalProperties props, JsonMapper json,
+    CommandLineRunner evaluate(ObjectProvider<EvalRunner> runner, EvalProperties props, JsonMapper json,
                                @Value("${spring.ai.ollama.base-url}") String ollamaUrl) {
         return args -> {
             if (props.renderFrom() != null && !props.renderFrom().isBlank()) {
-                render(props, json, ollamaUrl);
+                Path to = props.renderTo() != null && !props.renderTo().isBlank() ? Path.of(props.renderTo()) : null;
+                System.out.println("Report written to " + ReportRenderer.render(json, Path.of(props.renderFrom()), to));
                 return;
             }
             ZonedDateTime now = ZonedDateTime.now();
-            EvalRunner.Run run = runner.run();
+            EvalRunner.Run run = runner.getObject().run();
             Map<String, String> environment = new LinkedHashMap<>();
             environment.put("Model runtime", "Ollama " + ollamaVersion(ollamaUrl));
             environment.put("Vector store", "Qdrant (one collection per variant)");
@@ -66,36 +68,6 @@ public class RagEvalApplication {
             Files.writeString(dir.resolve("latest.md"), markdown);
             System.out.println(markdown);
         };
-    }
-
-    /**
-     * Re-renders the report of a previous run from its raw results, e.g. after fixing a metric, so the figures are
-     * recomputed from exactly the same retrievals and answers.
-     */
-    private static void render(EvalProperties props, JsonMapper json, String ollamaUrl) throws java.io.IOException {
-        Path from = Path.of(props.renderFrom());
-        JsonNode node = json.readTree(Files.readString(from));
-        StoredRun stored;
-        if (node.has("run")) {
-            stored = json.treeToValue(node, StoredRun.class);
-        } else {
-            // Raw results written before StoredRun existed: the run time is in the file name.
-            String stamp = from.getFileName().toString().replaceAll("^rag-eval-|\\.json$", "");
-            ZonedDateTime startedAt = LocalDateTime.parse(stamp, DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
-                    .atZone(ZoneId.systemDefault());
-            Map<String, String> environment = new LinkedHashMap<>();
-            environment.put("Model runtime", "Ollama " + ollamaVersion(ollamaUrl));
-            environment.put("Vector store", "Qdrant (one collection per variant)");
-            stored = new StoredRun(startedAt.toString(), environment, json.treeToValue(node, EvalRunner.Run.class));
-        }
-        Map<String, String> environment = new LinkedHashMap<>(stored.environment());
-        environment.put("Re-rendered", LocalDate.now() + " from `" + from.getFileName() + "` with the current metrics");
-        String markdown = ReportWriter.markdown(stored.run(), ZonedDateTime.parse(stored.startedAt()), environment);
-        Path to = props.renderTo() != null && !props.renderTo().isBlank()
-                ? Path.of(props.renderTo())
-                : from.resolveSibling(from.getFileName().toString().replaceAll("\\.json$", ".md"));
-        Files.writeString(to, markdown);
-        System.out.println("Report written to " + to);
     }
 
     @SuppressWarnings("unchecked")
