@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Model Context Protocol**: `mcp-server` is now a real MCP server (Spring AI MCP server starter, `@McpTool`,
-  streamable HTTP at `/mcp`) with tool annotations. `tool-service` discovers tools with `tools/list` and executes
-  them with `tools/call` using the Spring AI MCP client; `ai-service` builds the tool list offered to the model from
-  the MCP server instead of a hand-written prompt.
+  streamable HTTP at `/mcp`) with tool annotations. `tool-service` discovers tools with `tools/list` (one catalog per
+  server) and executes them with `tools/call` using the Spring AI MCP client; `ai-service` builds the tool list
+  offered to the model from the MCP server instead of a hand-written prompt.
 - **Governance**: tool allowlist (`APP_TOOLS_ALLOWED`) enforced when offering tools to the model and again before
   execution; argument validation against the published JSON schema; rejection of undeclared arguments (also with a `null` value); structured
   audit record per tool call (`tool-audit` log and `ai.tool.audit.v1`) with trace id.

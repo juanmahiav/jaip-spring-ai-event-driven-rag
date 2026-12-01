@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +47,35 @@ class McpToolGatewayTest {
         verify(client).callTool(request.capture());
         assertThat(request.getValue().arguments()).containsEntry("budget", 100);
         assertThat(request.getValue().meta()).containsEntry("com.beanvisionary/idempotency-key", "s-1/r-1/launchCampaign");
+    }
+
+    @Test
+    void oneServerDownDoesNotHideTheToolsOfAHealthyServer() {
+        McpSyncClient healthy = mock(McpSyncClient.class);
+        McpSyncClient down = mock(McpSyncClient.class);
+        when(healthy.isInitialized()).thenReturn(true);
+        when(down.isInitialized()).thenReturn(true);
+        when(healthy.listTools(any())).thenReturn(new McpSchema.ListToolsResult(
+                List.of(Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER)), null));
+        when(down.listTools(any())).thenThrow(new IllegalStateException("connection refused"));
+        McpToolGateway twoServers = new McpToolGateway(List.of(healthy, down), Duration.ofMinutes(1),
+                Clock.systemUTC(), ObservationRegistry.NOOP);
+
+        assertThat(twoServers.find("lookupOrder")).get().extracting(McpToolGateway.DiscoveredTool::client).isSameAs(healthy);
+        // The other server may publish an unknown name: its absence is not proven.
+        assertThatThrownBy(() -> twoServers.find("launchCampaign")).isInstanceOf(McpUnavailableException.class);
+    }
+
+    @Test
+    void aToolInAFreshCatalogIsFoundWithoutAskingTheServerAgain() {
+        when(client.isInitialized()).thenReturn(true);
+        when(client.listTools(any())).thenReturn(new McpSchema.ListToolsResult(
+                List.of(Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER)), null));
+
+        gateway.find("lookupOrder");
+        gateway.find("lookupOrder");
+
+        verify(client, times(1)).listTools(any());
     }
 
     @Test

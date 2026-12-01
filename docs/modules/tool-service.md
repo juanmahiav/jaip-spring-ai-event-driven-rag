@@ -7,9 +7,11 @@ Port 8082. The only component that executes tools. It sits between the model's t
 1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`. If the tool already ran for this session
    and `requestId`, `ExecutionLedger` replays the recorded result (audited as `duplicate`) instead of running it again.
    The same `requestId` in another session is another request.
-2. `McpToolGateway` finds the tool in the catalog discovered with MCP `tools/list` (cached for 60 s, refreshed when a
-   name is unknown). Clients are initialised lazily, so the service starts before the MCP server. If discovery fails,
-   the call is answered as an error and audited as `tool_server_unavailable`, not as an unknown tool.
+2. `McpToolGateway` finds the tool in the catalogs discovered with MCP `tools/list`: one catalog per configured server,
+   cached for 60 s and refreshed when a name is unknown, so a server that is down does not hide the tools of the
+   others. Clients are initialised lazily, so the service starts before the MCP server. A tool is reported unknown
+   only when every server answered and none publishes it; if a server could not be asked, the call is answered as an
+   error and audited as `tool_server_unavailable`.
 3. `ToolPolicy` checks the arguments as the model proposed them:
    - the tool is in `app.tools.allowed`;
    - no argument outside the tool's declared properties, not even with a `null` value;

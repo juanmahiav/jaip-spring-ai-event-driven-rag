@@ -16,12 +16,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Single entry point from tool-service to the MCP server(s).
  * <p>
- * Tools are discovered with {@code tools/list} and cached for {@code app.mcp.catalog-ttl}. Clients are initialised
- * lazily, so tool-service starts even when the MCP server is not up yet.
+ * Tools are discovered with {@code tools/list}. Each server's answer is cached on its own for
+ * {@code app.mcp.catalog-ttl}, so one server being down does not hide the tools of the others. Clients are
+ * initialised lazily, so tool-service starts even when the MCP server is not up yet.
  */
 @Component
 public class McpToolGateway {
@@ -35,8 +37,8 @@ public class McpToolGateway {
     private final Clock clock;
     private final ObservationRegistry observations;
 
-    private volatile Map<String, DiscoveredTool> catalog = Map.of();
-    private volatile Instant refreshedAt = Instant.EPOCH;
+    /** Last successful {@code tools/list} of each server; a failed refresh keeps the previous one. */
+    private final Map<McpSyncClient, ServerCatalog> servers = new ConcurrentHashMap<>();
 
     public McpToolGateway(List<McpSyncClient> clients,
                           @Value("${app.mcp.catalog-ttl:60s}") Duration catalogTtl,
@@ -52,29 +54,31 @@ public class McpToolGateway {
     public record DiscoveredTool(McpSchema.Tool tool, McpSyncClient client) {
     }
 
-    /** Current catalog keyed by tool name, refreshed when stale (a failed refresh keeps the previous catalog). */
-    public Map<String, DiscoveredTool> catalog() {
-        if (Duration.between(refreshedAt, clock.instant()).compareTo(catalogTtl) > 0) {
-            refresh();
-        }
-        return catalog;
+    private record ServerCatalog(Map<String, McpSchema.Tool> tools, Instant refreshedAt) {
     }
 
     /**
-     * Finds a tool, refreshing the catalog once if the name is unknown (the server may have added it).
+     * Finds a tool. A tool listed by a server whose catalog is fresh is returned without a network call; otherwise
+     * every server is asked again (a server may have added the tool).
      *
      * @return the tool, or empty if every MCP server answered {@code tools/list} and none publishes it
-     * @throws McpUnavailableException if the tool is unknown and discovery failed, so its absence is not proven
+     * @throws McpUnavailableException if no server publishes the tool but at least one server could not be asked, so
+     *                                 its absence is not proven
      */
     public Optional<DiscoveredTool> find(String name) {
-        DiscoveredTool tool = catalog().get(name);
+        DiscoveredTool known = merged(true).get(name);
+        if (known != null) {
+            return Optional.of(known);
+        }
+        boolean complete = refresh();
+        DiscoveredTool tool = merged(false).get(name);
         if (tool != null) {
             return Optional.of(tool);
         }
-        if (!refresh()) {
+        if (!complete) {
             throw new McpUnavailableException("tools/list failed; the tool server is unavailable");
         }
-        return Optional.ofNullable(catalog.get(name));
+        return Optional.empty();
     }
 
     /**
@@ -98,34 +102,50 @@ public class McpToolGateway {
     }
 
     /**
-     * Lists the tools of every MCP server. The catalog is replaced only when all servers answered.
+     * Lists the tools of every MCP server and updates each server's catalog that answered.
      *
      * @return true if every server answered {@code tools/list}
      */
     public synchronized boolean refresh() {
-        Map<String, DiscoveredTool> fresh = new LinkedHashMap<>();
         boolean complete = true;
         for (McpSyncClient client : clients) {
-            try {
-                if (!client.isInitialized()) {
-                    client.initialize();
-                }
-                String cursor = null;
-                do {
-                    McpSchema.ListToolsResult page = client.listTools(cursor);
-                    page.tools().forEach(t -> fresh.putIfAbsent(t.name(), new DiscoveredTool(t, client)));
-                    cursor = page.nextCursor();
-                } while (cursor != null);
-            } catch (RuntimeException e) {
-                complete = false;
-                log.warn("MCP tools/list failed for {}: {}", client.getClientInfo(), e.toString());
-            }
-        }
-        if (complete) {
-            catalog = Map.copyOf(fresh);
-            refreshedAt = clock.instant();
-            log.info("MCP catalog refreshed: {}", catalog.keySet());
+            complete &= refresh(client);
         }
         return complete;
+    }
+
+    private boolean refresh(McpSyncClient client) {
+        try {
+            if (!client.isInitialized()) {
+                client.initialize();
+            }
+            Map<String, McpSchema.Tool> tools = new LinkedHashMap<>();
+            String cursor = null;
+            do {
+                McpSchema.ListToolsResult page = client.listTools(cursor);
+                page.tools().forEach(t -> tools.putIfAbsent(t.name(), t));
+                cursor = page.nextCursor();
+            } while (cursor != null);
+            servers.put(client, new ServerCatalog(Map.copyOf(tools), clock.instant()));
+            log.info("MCP catalog of {} refreshed: {}", client.getClientInfo(), tools.keySet());
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("MCP tools/list failed for {}: {}", client.getClientInfo(), e.toString());
+            return false;
+        }
+    }
+
+    /** Tools of all servers, in client order (the first server publishing a name wins). */
+    private Map<String, DiscoveredTool> merged(boolean freshOnly) {
+        Instant now = clock.instant();
+        Map<String, DiscoveredTool> merged = new LinkedHashMap<>();
+        for (McpSyncClient client : clients) {
+            ServerCatalog catalog = servers.get(client);
+            if (catalog == null || freshOnly && Duration.between(catalog.refreshedAt(), now).compareTo(catalogTtl) > 0) {
+                continue;
+            }
+            catalog.tools().forEach((name, tool) -> merged.putIfAbsent(name, new DiscoveredTool(tool, client)));
+        }
+        return merged;
     }
 }
