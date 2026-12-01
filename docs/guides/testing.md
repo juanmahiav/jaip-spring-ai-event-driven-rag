@@ -75,7 +75,9 @@ Needs Docker and Ollama with `gpt-oss:20b` and `qwen3-embedding:0.6b`
    docker compose -f docker/compose.yml up -d --build
    ```
 
-   Wait until every service is `healthy` and `kb-seed` has `Exited (0)`:
+   Wait until the five application services, Kafka, Qdrant, Prometheus and Grafana are `healthy`, Tempo is `Up`
+   (its image has no shell for a health check; <http://localhost:3200/ready> answers `ready`) and `kb-seed` has
+   `Exited (0)`:
 
    ```bash
    docker compose -f docker/compose.yml ps -a

@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   *Event-driven RAG* dashboard, distributed tracing with Micrometer Tracing + OpenTelemetry exported to Tempo across
   Kafka and MCP, custom metrics (`tool_calls_total`, `mcp_tool_call_seconds`, `ai_chat_requests_total`).
 - **One-command stack**: a multi-stage Dockerfile per service, all services in `docker/compose.yml` with
-  healthchecks, environment-based configuration (`docker/.env.example`), demo knowledge base loaded by `kb-seed`,
+  healthchecks (except Tempo, whose image has no shell), environment-based configuration (`docker/.env.example`), demo knowledge base loaded by `kb-seed`,
   demo UI served by `edge-gateway`.
 - **Tests**: 76 tests, including Testcontainers integration tests with Kafka and Qdrant; the LLM is a scripted test
   double.
