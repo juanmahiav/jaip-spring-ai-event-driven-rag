@@ -11,7 +11,6 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -58,12 +57,13 @@ public class ToolExecutor {
             return audited(call, ToolPolicy.UNKNOWN_TOOL, ToolResultEvent.of(call, Status.REJECTED, null,
                     "tool '" + call.tool() + "' is not published by any MCP server", 0));
         }
-        // A null argument is treated as omitted (models send nulls for optional arguments).
-        Map<String, Object> args = withoutNulls(call.args());
-        ToolPolicy.Decision decision = policy.evaluate(tool.get().tool(), args);
+        // The policy sees the arguments as proposed (an undeclared name is rejected even with a null value); the
+        // server gets them without nulls, which the policy treats as omitted optional arguments.
+        ToolPolicy.Decision decision = policy.evaluate(tool.get().tool(), call.args());
         if (!decision.isAllowed()) {
             return audited(call, decision.code(), ToolResultEvent.of(call, Status.REJECTED, null, decision.reason(), 0));
         }
+        Map<String, Object> args = ToolPolicy.withoutNulls(call.args());
         long start = System.nanoTime();
         ToolResultEvent result;
         try {
@@ -81,16 +81,6 @@ public class ToolExecutor {
         // Recorded even when the call failed: a timed-out call may have run on the server.
         ledger.record(call, result);
         return audited(call, ToolPolicy.ALLOWED, result);
-    }
-
-    private static Map<String, Object> withoutNulls(Map<String, Object> args) {
-        Map<String, Object> clean = new LinkedHashMap<>();
-        args.forEach((k, v) -> {
-            if (v != null) {
-                clean.put(k, v);
-            }
-        });
-        return clean;
     }
 
     private ToolResultEvent audited(ToolCallEvent call, String decision, ToolResultEvent result) {

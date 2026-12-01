@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -25,7 +26,8 @@ class ChatIngestControllerTest {
 
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);
-    private final ChatIngestController controller = new ChatIngestController(kafka, 50, Duration.ofSeconds(1));
+    private final ChatIngestController controller = new ChatIngestController(kafka, new RequestTracker(Duration.ofHours(1)), 50,
+            Duration.ofSeconds(1));
 
     @Test
     void validRequestsArePublishedAndAccepted() {
@@ -39,6 +41,25 @@ class ChatIngestControllerTest {
         ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
         verify(kafka).send(eq(KafkaTopics.AI_REQUESTS), eq("req-1"), event.capture());
         assertThat(((ChatRequest) event.getValue()).query()).isEqualTo("What is the refund policy?");
+    }
+
+    @Test
+    void aRetryIsPublishedAgainButAReusedIdForAnotherQuestionIsRejected() {
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+
+        controller.ingest(new ChatIngestController.IngestRequest("req-7", null, "session-1", "Refund policy?", null));
+        ResponseEntity<ChatIngestController.IngestResponse> retry = controller.ingest(
+                new ChatIngestController.IngestRequest("req-7", null, "session-1", " Refund policy? ", null));
+        ResponseEntity<ChatIngestController.IngestResponse> reused = controller.ingest(
+                new ChatIngestController.IngestRequest("req-7", null, "session-1", "Shipping costs?", null));
+        ResponseEntity<ChatIngestController.IngestResponse> otherSession = controller.ingest(
+                new ChatIngestController.IngestRequest("req-7", null, "session-2", "Shipping costs?", null));
+
+        assertThat(retry.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(reused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(reused.getBody().status()).isEqualTo("REJECTED_REQUEST_ID_REUSED");
+        assertThat(otherSession.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        verify(kafka, times(3)).send(eq(KafkaTopics.AI_REQUESTS), eq("req-7"), any());
     }
 
     @Test
@@ -62,7 +83,8 @@ class ChatIngestControllerTest {
 
     @Test
     void unacknowledgedSendsAreReportedAsUnconfirmedWithTheRequestIdToRetry() {
-        ChatIngestController fast = new ChatIngestController(kafka, 50, Duration.ofMillis(50));
+        ChatIngestController fast = new ChatIngestController(kafka, new RequestTracker(Duration.ofHours(1)), 50,
+                Duration.ofMillis(50));
         when(kafka.send(anyString(), anyString(), any())).thenReturn(new CompletableFuture<>());
 
         ResponseEntity<ChatIngestController.IngestResponse> response = fast.ingest(

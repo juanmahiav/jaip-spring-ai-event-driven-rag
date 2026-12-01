@@ -211,6 +211,33 @@ class AiServiceIntegrationTest {
     }
 
     @Test
+    void requestIdsAreScopedBySessionAndAReusedIdIsRejected() {
+        model.streamText("Refunds are possible within 30 days.");
+        model.streamText("Use one gram of coffee per sixteen grams of water.");
+        String requestId = "req-" + UUID.randomUUID();
+
+        try (TopicProbe responses = new TopicProbe(kafka.getBootstrapServers(), KafkaTopics.AI_RESPONSES)) {
+            send(requestId, "session-a", "What is the refund policy?");
+            responses.await(ChatResponse.class, r -> r.requestId().equals(requestId) && r.sessionId().equals("session-a")
+                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(30));
+            // Same id from another session: a different request, answered normally.
+            send(requestId, "session-b", "How much coffee for a pour-over?");
+            ChatResponse other = responses.await(ChatResponse.class, r -> r.requestId().equals(requestId)
+                    && r.sessionId().equals("session-b") && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX),
+                    Duration.ofSeconds(30));
+            assertThat(other.answer()).contains("sixteen grams");
+            // Same id and session with another question: rejected explicitly, the model is not called.
+            send(requestId, "session-a", "How much coffee for a pour-over?");
+            List<ChatResponse> finals = responses.all(ChatResponse.class, r -> r.requestId().equals(requestId)
+                    && r.sessionId().equals("session-a") && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX),
+                    Duration.ofSeconds(5));
+            assertThat(finals).hasSize(2);
+            assertThat(finals.getLast().answer()).contains("already used in this session for a different question");
+        }
+        assertThat(model.prompts()).hasSize(2);
+    }
+
+    @Test
     void modelOutagesProduceAnExplicitAnswer() {
         model.streamError();
         String requestId = send("What is the refund policy?");
@@ -226,8 +253,12 @@ class AiServiceIntegrationTest {
     }
 
     private String send(String requestId, String query) {
+        return send(requestId, "session-it", query);
+    }
+
+    private String send(String requestId, String sessionId, String query) {
         kafkaTemplate.send(KafkaTopics.AI_REQUESTS, requestId,
-                new ChatRequest(requestId, "user-it", "session-it", query, Map.of(), Instant.now()));
+                new ChatRequest(requestId, "user-it", sessionId, query, Map.of(), Instant.now()));
         return requestId;
     }
 

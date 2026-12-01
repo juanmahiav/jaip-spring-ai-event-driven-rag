@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -17,8 +18,9 @@ import java.util.stream.Collectors;
  * Guardrails applied before a tool is executed:
  * <ol>
  *   <li>the tool must be in the allowlist ({@code app.tools.allowed});</li>
- *   <li>the model may not send arguments that the tool does not declare;</li>
- *   <li>the arguments must validate against the tool's published JSON schema (types, required fields).</li>
+ *   <li>the model may not send arguments that the tool does not declare, not even with a null value;</li>
+ *   <li>the arguments must validate against the tool's published JSON schema (types, required fields). A null value
+ *   of a declared argument counts as omitted, because models send nulls for optional arguments.</li>
  * </ol>
  * Domain rules (e.g. maximum campaign budget) are enforced again by the MCP server.
  */
@@ -65,10 +67,21 @@ public class ToolPolicy {
         if (!unexpected.isEmpty()) {
             return new Decision(UNEXPECTED_ARGUMENTS, "unexpected argument(s) " + unexpected);
         }
-        JsonSchemaValidator.ValidationResponse validation = validator.validate(schema, args);
+        JsonSchemaValidator.ValidationResponse validation = validator.validate(schema, withoutNulls(args));
         if (!validation.valid()) {
             return new Decision(SCHEMA_VIOLATION, "arguments do not match the tool schema: " + validation.errorMessage());
         }
         return new Decision(ALLOWED, null);
+    }
+
+    /** The arguments sent to the tool: declared arguments with a null value are omitted. */
+    public static Map<String, Object> withoutNulls(Map<String, Object> args) {
+        Map<String, Object> clean = new LinkedHashMap<>();
+        args.forEach((k, v) -> {
+            if (v != null) {
+                clean.put(k, v);
+            }
+        });
+        return clean;
     }
 }

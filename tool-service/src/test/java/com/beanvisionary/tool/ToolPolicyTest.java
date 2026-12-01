@@ -3,6 +3,7 @@ package com.beanvisionary.tool;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -42,6 +43,27 @@ class ToolPolicyTest {
 
         assertThat(decision.code()).isEqualTo(ToolPolicy.UNEXPECTED_ARGUMENTS);
         assertThat(decision.reason()).contains("approvedBy");
+    }
+
+    @Test
+    void undeclaredArgumentsAreRejectedEvenWithANullValue() {
+        Map<String, Object> args = new HashMap<>();
+        args.put("budget", 100);
+        args.put("approvedBy", null);
+
+        ToolPolicy.Decision decision = policy.evaluate(launchCampaign, args);
+
+        assertThat(decision.code()).isEqualTo(ToolPolicy.UNEXPECTED_ARGUMENTS);
+        assertThat(decision.reason()).contains("approvedBy");
+    }
+
+    @Test
+    void aNullDeclaredOptionalArgumentCountsAsOmitted() {
+        Map<String, Object> args = new HashMap<>();
+        args.put("budget", 100);
+        args.put("channel", null);
+
+        assertThat(policy.evaluate(launchCampaign, args).isAllowed()).isTrue();
     }
 
     @Test

@@ -4,15 +4,18 @@ Port 8082. The only component that executes tools. It sits between the model's t
 
 ## Flow
 
-1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`. If the tool already ran for this
-   `requestId`, `ExecutionLedger` replays the recorded result (audited as `duplicate`) instead of running it again.
+1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`. If the tool already ran for this session
+   and `requestId`, `ExecutionLedger` replays the recorded result (audited as `duplicate`) instead of running it again.
+   The same `requestId` in another session is another request.
 2. `McpToolGateway` finds the tool in the catalog discovered with MCP `tools/list` (cached for 60 s, refreshed when a
    name is unknown). Clients are initialised lazily, so the service starts before the MCP server. If discovery fails,
    the call is answered as an error and audited as `tool_server_unavailable`, not as an unknown tool.
-3. Arguments with a `null` value are treated as omitted, then `ToolPolicy` checks the call:
+3. `ToolPolicy` checks the arguments as the model proposed them:
    - the tool is in `app.tools.allowed`;
-   - no argument outside the tool's declared properties;
+   - no argument outside the tool's declared properties, not even with a `null` value;
    - the arguments validate against the JSON schema published by the server (MCP SDK `DefaultJsonSchemaValidator`).
+     A `null` value of a declared argument counts as omitted, because models send nulls for optional arguments, and
+     it is not sent to the server.
 4. If allowed, the tool is called with MCP `tools/call` inside an `mcp.tool.call` observation (span and timer per
    tool and outcome). The W3C trace context is forwarded to the server (`McpTracingConfig`).
 5. `ToolAuditLog` writes one `ToolAuditEvent` per call, executed or rejected, as a JSON line on the `tool-audit`

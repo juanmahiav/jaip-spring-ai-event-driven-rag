@@ -1,5 +1,6 @@
 package com.beanvisionary.ai.chat;
 
+import com.beanvisionary.common.RequestKeys;
 import com.beanvisionary.common.ToolCall;
 import com.beanvisionary.common.ToolResultEvent;
 import org.slf4j.Logger;
@@ -39,7 +40,7 @@ public class ToolResultListener {
             log.warn("Ignoring tool result without requestId");
             return;
         }
-        String key = "result:" + result.requestId();
+        String key = "result:" + RequestKeys.scope(result.sessionId(), result.requestId());
         if (processed.isDone(key)) {
             log.info("Ignoring duplicate tool result for request {}", result.requestId());
             return;

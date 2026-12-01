@@ -98,6 +98,38 @@ class ToolExecutorTest {
     }
 
     @Test
+    void anUndeclaredNullArgumentIsRejectedAndAuditedAsUnexpected() {
+        when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
+        Map<String, Object> args = new HashMap<>();
+        args.put("orderId", "A1234");
+        args.put("includeCardNumber", null);
+        ToolCallEvent call = call("lookupOrder", args);
+
+        ToolResultEvent result = executor.execute(call);
+
+        assertThat(result.status()).isEqualTo(Status.REJECTED);
+        assertThat(result.error()).contains("includeCardNumber");
+        verify(audit).record(eq(call), eq(ToolPolicy.UNEXPECTED_ARGUMENTS), any());
+        verify(gateway, never()).call(any(), anyMap());
+    }
+
+    @Test
+    void theSameRequestIdInAnotherSessionIsAnotherRequest() {
+        when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
+        when(gateway.call(any(), anyMap())).thenReturn(McpSchema.CallToolResult.builder()
+                .addTextContent("{\"orderId\":\"A1234\",\"found\":true}").isError(false).build());
+        ToolCallEvent first = call("lookupOrder", Map.of("orderId", "A1234"));
+        ToolCallEvent otherSession = new ToolCallEvent("r-1", "u-2", "s-2", "where is my order?", "lookupOrder",
+                Map.of("orderId", "B7788"), List.of(), Instant.now());
+
+        executor.execute(first);
+        executor.execute(otherSession);
+
+        verify(gateway, times(2)).call(any(), anyMap());
+        verify(audit, never()).record(any(), eq(ToolPolicy.DUPLICATE), any());
+    }
+
+    @Test
     void policyViolationsNeverReachTheServer() {
         when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
         ToolCallEvent call = call("lookupOrder", Map.of("orderId", 1234));

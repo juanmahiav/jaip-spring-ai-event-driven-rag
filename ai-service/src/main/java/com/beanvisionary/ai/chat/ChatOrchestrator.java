@@ -5,6 +5,7 @@ import com.beanvisionary.ai.rag.RetrievalService.RetrievedContext;
 import com.beanvisionary.ai.tools.McpToolDefinitions;
 import com.beanvisionary.common.ChatRequest;
 import com.beanvisionary.common.PromptTemplates;
+import com.beanvisionary.common.RequestKeys;
 import com.beanvisionary.common.ToolCallEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -25,6 +26,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
 
@@ -36,6 +38,8 @@ import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
 public class ChatOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(ChatOrchestrator.class);
+    static final String REUSED_ID_ANSWER = "This request id was already used in this session for a different question. "
+            + "Send the new question with a new request id.";
 
     private final ChatClient chatClient;
     private final RetrievalService retrieval;
@@ -71,13 +75,24 @@ public class ChatOrchestrator {
 
     /**
      * A request is marked as processed only after its final answer or tool call was acknowledged by Kafka, so a
-     * client retry with the same requestId (or a redelivery) neither streams the answer again nor proposes the tool
-     * call twice. Failures leave it eligible for retry.
+     * client retry with the same session and requestId (or a redelivery) neither streams the answer again nor proposes
+     * the tool call twice. Failures leave it eligible for retry. A processed requestId sent again with a different
+     * question is answered with an explicit rejection instead of being ignored.
      */
     void handle(ChatRequest request) {
-        String key = "request:" + request.requestId();
-        if (processed.isDone(key)) {
-            log.info("Ignoring duplicate chat request {}", request.requestId());
+        String key = "request:" + RequestKeys.scope(request.sessionId(), request.requestId());
+        String fingerprint = RequestKeys.fingerprint(request.query());
+        Optional<String> previous = processed.fingerprint(key);
+        if (previous.isPresent()) {
+            if (previous.get().equals(fingerprint)) {
+                log.info("Ignoring duplicate chat request {}", request.requestId());
+                return;
+            }
+            log.warn("Request id {} was already used in session {} for a different question; rejected",
+                    request.requestId(), request.sessionId());
+            publisher.answer(request.requestId(), request.userId(), request.sessionId(), REUSED_ID_ANSWER,
+                    List.of(), List.of());
+            count("rejected_reused_id");
             return;
         }
         RetrievedContext context = retrieval.retrieve(request.query());
@@ -110,7 +125,7 @@ public class ChatOrchestrator {
         if (toolCalls.isEmpty()) {
             publisher.answer(request.requestId(), request.userId(), request.sessionId(), answer.toString().trim(),
                     List.of(), context.sourceIds());
-            processed.markDone(key);
+            processed.markDone(key, fingerprint);
             count("answered");
             return;
         }
@@ -121,7 +136,7 @@ public class ChatOrchestrator {
         AssistantMessage.ToolCall call = toolCalls.getFirst();
         publisher.toolCall(new ToolCallEvent(request.requestId(), request.userId(), request.sessionId(),
                 request.query(), call.name(), parseArguments(call.arguments()), context.sourceIds(), Instant.now()));
-        processed.markDone(key);
+        processed.markDone(key, fingerprint);
         count("tool_call");
         log.info("Request {} -> tool call {}", request.requestId(), call.name());
     }

@@ -1,5 +1,6 @@
 package com.beanvisionary.tool;
 
+import com.beanvisionary.common.RequestKeys;
 import com.beanvisionary.common.ToolCallEvent;
 import com.beanvisionary.common.ToolResultEvent;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,9 +15,9 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Makes tool execution idempotent per request: a tool is called at most once for a given requestId, and a duplicate
- * call (Kafka redelivery, or a client retry after an unconfirmed send) gets the recorded result instead of running
- * the tool again. This matters for tools with side effects such as {@code launchCampaign}
+ * Makes tool execution idempotent per request: a tool is called at most once for a given session and requestId, and
+ * a duplicate call (Kafka redelivery, or a client retry after an unconfirmed send) gets the recorded result instead of
+ * running the tool again. This matters for tools with side effects such as {@code launchCampaign}
  * ({@code idempotentHint=false}).
  * <p>
  * Every call that reached the MCP server is recorded, including failures, because a timed-out call may still have
@@ -55,6 +56,6 @@ public class ExecutionLedger {
     }
 
     private static String key(ToolCallEvent call) {
-        return call.requestId() + "|" + call.tool();
+        return RequestKeys.scope(call.sessionId(), call.requestId()) + "|" + call.tool();
     }
 }

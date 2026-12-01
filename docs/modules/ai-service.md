@@ -28,7 +28,9 @@ tools itself.
 8. Final answers and tool calls wait for the Kafka acknowledgement (`app.kafka.publish-timeout`); if it does not
    arrive the listener fails and the record is redelivered. Requests and tool results are marked as processed
    (`ProcessedRequests`, one hour) only after that acknowledgement, so redeliveries and client retries with the same
-   `requestId` are ignored once answered, and failed attempts are retried.
+   session and `requestId` are ignored once answered, and failed attempts are retried. The same `requestId` in another
+   session is another request. A processed `requestId` sent again in the same session with a different question is
+   not ignored silently: it is answered with an explicit rejection (the gateway normally rejects it first with `409`).
 
 ## Configuration
 

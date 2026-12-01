@@ -3,6 +3,7 @@ package com.beanvisionary.gateway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
@@ -22,6 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** CORS is applied to the REST API from app.cors.allowed-origins (default http://localhost:8000). */
 @WebMvcTest(ChatIngestController.class)
+@Import(RequestTracker.class)
 class CorsTest {
 
     @Autowired

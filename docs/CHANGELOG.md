@@ -13,14 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them with `tools/call` using the Spring AI MCP client; `ai-service` builds the tool list offered to the model from
   the MCP server instead of a hand-written prompt.
 - **Governance**: tool allowlist (`APP_TOOLS_ALLOWED`) enforced when offering tools to the model and again before
-  execution; argument validation against the published JSON schema; rejection of undeclared arguments; structured
+  execution; argument validation against the published JSON schema; rejection of undeclared arguments (also with a `null` value); structured
   audit record per tool call (`tool-audit` log and `ai.tool.audit.v1`) with trace id.
 - **Second model pass** to write the answer after a tool call (deterministic template kept for sanctions; it fails
   closed: only an explicit `match: false` clears a transaction, anything else is inconclusive).
 - **Delivery guarantees**: final answers and tool calls wait for the Kafka acknowledgement and are redelivered on
   failure; ai-service ignores requests it already answered and tool-service runs a tool at most once per request
-  (audited as `duplicate` on replay). `POST /api/chat` answers `504 UNCONFIRMED` when the broker did not acknowledge in
-  time, so clients can retry with the same `requestId`.
+  (audited as `duplicate` on replay). Requests are identified by session and `requestId`; reusing an id in the same
+  session for a different question is rejected (`409 REJECTED_REQUEST_ID_REUSED`). `POST /api/chat` answers
+  `504 UNCONFIRMED` when the broker did not acknowledge in time, so clients can retry with the same `requestId`.
 - `docker/check-compose-env.py` (run in CI) checks that compose passes every setting the services read.
 - **Citations**: final answers include the ids of the retrieved documents; `vector-service` keeps a stable
   `source_id` per document and upserts are idempotent.

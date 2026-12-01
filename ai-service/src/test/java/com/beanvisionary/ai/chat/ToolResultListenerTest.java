@@ -47,6 +47,20 @@ class ToolResultListenerTest {
     }
 
     @Test
+    void resultsWithTheSameRequestIdInTwoSessionsAreBothAnswered() {
+        when(composer.compose(any())).thenReturn("Order A1234 has shipped.");
+        ToolResultEvent otherSession = new ToolResultEvent("r-1", "u-2", "s-2", "question", "lookupOrder",
+                Map.of("orderId", "A1234"), ToolResultEvent.Status.SUCCESS, Map.of("found", true), null, 5, List.of(),
+                Instant.now());
+
+        listener.onToolResult(result);
+        listener.onToolResult(otherSession);
+
+        verify(publisher).answer(eq("r-1"), eq("u-1"), eq("s-1"), anyString(), anyList(), anyList());
+        verify(publisher).answer(eq("r-1"), eq("u-2"), eq("s-2"), anyString(), anyList(), anyList());
+    }
+
+    @Test
     void resultsWithoutRequestIdAreIgnored() {
         doNothing().when(publisher).answer(anyString(), anyString(), anyString(), anyString(), anyList(), anyList());
         listener.onToolResult(new ToolResultEvent(null, null, null, null, "lookupOrder", Map.of(),

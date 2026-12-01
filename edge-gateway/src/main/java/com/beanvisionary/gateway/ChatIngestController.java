@@ -39,13 +39,15 @@ public class ChatIngestController {
     private static final Pattern VALID_ID = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final RequestTracker requests;
     private final int maxQueryLength;
     private final Duration sendTimeout;
 
-    public ChatIngestController(KafkaTemplate<String, Object> kafkaTemplate,
+    public ChatIngestController(KafkaTemplate<String, Object> kafkaTemplate, RequestTracker requests,
                                 @Value("${app.chat.max-query-length:2000}") int maxQueryLength,
                                 @Value("${app.chat.send-timeout:5s}") Duration sendTimeout) {
         this.kafkaTemplate = kafkaTemplate;
+        this.requests = requests;
         this.maxQueryLength = maxQueryLength;
         this.sendTimeout = sendTimeout;
     }
@@ -71,7 +73,14 @@ public class ChatIngestController {
             return ResponseEntity.badRequest().body(new IngestResponse(requestId, sessionId, subscription, "REJECTED_QUERY_TOO_LONG"));
         }
 
-        ChatRequest event = new ChatRequest(requestId, body.userId(), sessionId, body.query().strip(),
+        String query = body.query().strip();
+        if (!requests.claim(sessionId, requestId, query)) {
+            logger.warn("Request id {} reused in session {} for a different question", requestId, sessionId);
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new IngestResponse(requestId, sessionId, subscription, "REJECTED_REQUEST_ID_REUSED"));
+        }
+
+        ChatRequest event = new ChatRequest(requestId, body.userId(), sessionId, query,
                 body.metadata() != null ? body.metadata() : Map.of(), Instant.now());
         try {
             kafkaTemplate.send(AI_REQUESTS, requestId, event).get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
