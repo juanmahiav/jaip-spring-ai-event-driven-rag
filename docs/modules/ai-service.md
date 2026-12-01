@@ -15,7 +15,8 @@ tools itself.
    `ChatClient` on top of `OllamaChatModel`. `spring.ai.chat.client.tool-calling.enabled=false` makes `ChatClient`
    return the tool calls proposed by the model instead of executing them.
 5. Streamed text is published as partial `ChatResponse`s (`[partial]` prefix, chunks of about 64 characters) on
-   `ai.responses.v1`.
+   `ai.responses.v1`. The model streams on a Reactor thread; each chunk is handled inside the Kafka listener's
+   observation, so the partial answers belong to the request's trace like the final one.
 6. If the model proposed a tool, a `ToolCallEvent` (with user, session, question and sources) is published on
    `ai.tool.calls.v2`. Otherwise the final `ChatResponse` is published with the citations.
 7. `ToolResultListener` consumes `ToolResultEvent`s from `ai.tool.results.v2` and `ToolAnswerComposer` writes the

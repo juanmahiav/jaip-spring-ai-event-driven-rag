@@ -8,6 +8,8 @@ import com.beanvisionary.common.PromptTemplates;
 import com.beanvisionary.common.RequestKeys;
 import com.beanvisionary.common.ToolCallEvent;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -50,13 +52,15 @@ public class ChatOrchestrator {
     private final MeterRegistry meters;
     private final int partialChunkChars;
     private final ProcessedRequests processed;
+    private final ObservationRegistry observations;
 
     public ChatOrchestrator(ChatClient chatClient, RetrievalService retrieval, McpToolDefinitions toolDefinitions,
                             ResponsePublisher publisher, JsonMapper jsonMapper, MeterRegistry meters,
-                            ProcessedRequests processed,
+                            ProcessedRequests processed, ObservationRegistry observations,
                             @Value("${app.chat.timeout:5m}") Duration timeout,
                             @Value("${app.chat.partial-chunk-chars:64}") int partialChunkChars) {
         this.meters = meters;
+        this.observations = observations;
         this.processed = processed;
         this.partialChunkChars = partialChunkChars;
         this.chatClient = chatClient;
@@ -101,6 +105,9 @@ public class ChatOrchestrator {
         StringBuilder answer = new StringBuilder();
         StringBuilder pending = new StringBuilder();
         List<AssistantMessage.ToolCall> toolCalls = new ArrayList<>();
+        // The model streams on a Reactor thread, where the Kafka listener's observation is not current. Restoring it
+        // around each chunk keeps the partial answers published from there in the request's trace.
+        Observation listener = observations.getCurrentObservation();
         try {
             chatClient.prompt()
                     .system(PromptTemplates.ANSWER_SYSTEM.formatted(context.asPromptContext()))
@@ -110,7 +117,7 @@ public class ChatOrchestrator {
                     .toolCallbacks(tools)
                     .stream()
                     .chatResponse()
-                    .doOnNext(chunk -> collect(request, chunk, answer, pending, toolCalls))
+                    .doOnNext(chunk -> inScope(listener, () -> collect(request, chunk, answer, pending, toolCalls)))
                     .blockLast(timeout);
             flush(request, pending);
         } catch (RuntimeException e) {
@@ -139,6 +146,14 @@ public class ChatOrchestrator {
         processed.markDone(key, fingerprint);
         count("tool_call");
         log.info("Request {} -> tool call {}", request.requestId(), call.name());
+    }
+
+    private static void inScope(Observation observation, Runnable action) {
+        if (observation == null) {
+            action.run();
+        } else {
+            observation.scoped(action);
+        }
     }
 
     private void count(String outcome) {

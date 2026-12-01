@@ -7,6 +7,7 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -61,7 +62,9 @@ public class ScriptedChatModel implements ChatModel {
     public Flux<ChatResponse> stream(Prompt prompt) {
         prompts.add(prompt);
         Supplier<Flux<ChatResponse>> next = streams.poll();
-        return next == null ? Flux.error(new IllegalStateException("no scripted stream response")) : next.get();
+        // Like a real model client, the stream emits on another thread than the caller's.
+        return next == null ? Flux.error(new IllegalStateException("no scripted stream response"))
+                : next.get().publishOn(Schedulers.boundedElastic());
     }
 
     /** ChatClient attaches tool definitions only when the model's options support tool calling. */

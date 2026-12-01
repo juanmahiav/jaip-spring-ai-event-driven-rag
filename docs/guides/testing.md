@@ -13,7 +13,7 @@ deterministic hashing model.
 | Module | Tests | Kind |
 |---|---|---|
 | ai-service | `AiServiceIntegrationTest` | Testcontainers Kafka + Qdrant: RAG answer with citations, tool call published (not executed) with the MCP tool definitions passed to the model, null optional arguments, deterministic sanctions verdict, second model pass, a retried request answered once, request ids scoped by session and a reused id rejected, model outage |
-| ai-service | `ToolAnswerComposerTest`, `ToolResultListenerTest`, `RetrievedContextTest` | unit: fail-closed sanctions verdicts, redelivery after a failed publication, results scoped by session |
+| ai-service | `ToolAnswerComposerTest`, `ToolResultListenerTest`, `RetrievedContextTest`, `ChatOrchestratorTracingTest` | unit: fail-closed sanctions verdicts, redelivery after a failed publication, results scoped by session, partial answers published inside the listener's observation while the model streams on another thread |
 | tool-service | `ToolServiceIntegrationTest` | Testcontainers Kafka: tool executed and audited (with trace id), redelivered call not executed twice, tool outside the allowlist rejected and audited |
 | tool-service | `ToolPolicyTest`, `ToolExecutorTest`, `McpToolGatewayTest` | unit: allowlist (empty = none), undeclared arguments (also null-valued), schema violations, null optional arguments, idempotent replay scoped by session, idempotency key in the MCP `_meta`, MCP outage vs unknown tool |
 | mcp-server | `McpProtocolTest` | MCP Java SDK client against the running server: `initialize`, `tools/list` (schemas and annotations), `tools/call`, idempotency key in `_meta`, tool errors |
