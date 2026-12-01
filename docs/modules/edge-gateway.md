@@ -44,7 +44,8 @@ STOMP endpoints `/ws` and `/ws-sockjs` (SockJS). `ResponseConsumer` forwards eac
 `ai.responses.v1` to the session topic. Partial chunks start with `[partial]` and contain only new text; the final
 message has the full answer, `toolCalls` and `citations`. Every message carries its `requestId`, so a client with
 several questions in flight routes each reply to its question. The bundled UI creates a `requestId` per question
-(`crypto.randomUUID`, or random bytes outside a secure context), shows one answer card per request and offers a retry with the same id after a `504` or `503`.
+(`crypto.randomUUID`, or random bytes outside a secure context), shows one answer card per request and offers a retry
+with the same id after a `504` or `503`.
 
 ai-service publishes at least once: if a broker acknowledgement arrives after it stopped waiting, the input is
 redelivered and the final answer is published again. The gateway forwards the final answer of a request (session and
