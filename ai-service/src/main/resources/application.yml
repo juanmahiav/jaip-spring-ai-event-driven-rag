@@ -101,6 +101,12 @@ management:
       export:
         otlp:
           endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # Prometheus scrapes /actuator/prometheus. Left on, the OpenTelemetry starter also pushes every metric over
+        # OTLP to localhost:4318, where nothing receives metrics (Tempo takes traces), and logs an error each minute.
+        enabled: false
   metrics:
     tags:
       application: ${spring.application.name}
