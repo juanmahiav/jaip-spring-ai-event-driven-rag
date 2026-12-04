@@ -48,6 +48,27 @@ class KafkaPollBudgetTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void aRawConsumerOverrideIsChecked() {
+        // The typed setting says 15 minutes, but spring.kafka.consumer.properties wins in the Kafka client.
+        KafkaProperties kafka = shipped();
+        kafka.getConsumer().getProperties().put("max.poll.interval.ms", "30000");
+
+        assertThatThrownBy(() -> new KafkaPollBudget(kafka, READ, MCP, CHAT, PUBLISH, BACKOFF))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("PT30S");
+    }
+
+    @Test
+    void aRawMaxBlockOverrideForAllClientsIsCounted() {
+        // spring.kafka.properties applies to producers too: 60 s more per publication than the shipped 10 s.
+        KafkaProperties kafka = shipped();
+        kafka.getProducer().getProperties().remove("max.block.ms");
+        kafka.getProperties().put("max.block.ms", "120000");
+
+        assertThatThrownBy(() -> new KafkaPollBudget(kafka, READ, MCP, CHAT, PUBLISH, BACKOFF))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     /** The values of application.yml. */
     private static KafkaProperties shipped() {
         KafkaProperties kafka = new KafkaProperties();

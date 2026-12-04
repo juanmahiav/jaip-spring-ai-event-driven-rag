@@ -1,6 +1,7 @@
 package com.beanvisionary.common;
 
 import java.time.Duration;
+import java.util.Map;
 
 /**
  * Kafka's limit for a listener that processes the records of a poll one after another on the polling thread.
@@ -9,6 +10,10 @@ import java.time.Duration;
  * fails and the records of that poll are delivered again, also those that were completed. A slow model or tool server
  * would then make the same record run again and again. Each service adds up the timeouts on the path of one record
  * and checks at startup, with this class, that a full poll fits the interval.
+ * <p>
+ * The settings are read from the properties the Kafka clients are built with ({@code KafkaProperties
+ * .buildConsumerProperties()} / {@code buildProducerProperties()}), so a raw override such as
+ * {@code spring.kafka.consumer.properties.max.poll.interval.ms} counts, as it does for the client.
  */
 public final class PollBudget {
 
@@ -43,9 +48,35 @@ public final class PollBudget {
         }
     }
 
-    /** {@code max.block.ms} as configured ({@code spring.kafka.producer.properties}), or Kafka's default when unset. */
-    public static Duration maxBlock(String maxBlockMs) {
-        return maxBlockMs == null || maxBlockMs.isBlank()
-                ? KAFKA_DEFAULT_MAX_BLOCK : Duration.ofMillis(Long.parseLong(maxBlockMs.trim()));
+    /**
+     * As {@link #requireWithin(String, Integer, Duration, Duration)}, with {@code max.poll.records} and
+     * {@code max.poll.interval.ms} taken from the effective consumer properties.
+     */
+    public static void requireWithin(String listener, Map<String, ?> consumerProperties, Duration worstCasePerRecord) {
+        Long records = number(consumerProperties, "max.poll.records");
+        Long intervalMs = number(consumerProperties, "max.poll.interval.ms");
+        requireWithin(listener, records == null ? null : Math.toIntExact(records),
+                intervalMs == null ? null : Duration.ofMillis(intervalMs), worstCasePerRecord);
+    }
+
+    /** {@code max.block.ms} of the effective producer properties, or Kafka's default when unset. */
+    public static Duration maxBlock(Map<String, ?> producerProperties) {
+        Long ms = number(producerProperties, "max.block.ms");
+        return ms == null ? KAFKA_DEFAULT_MAX_BLOCK : Duration.ofMillis(ms);
+    }
+
+    /** A numeric client setting as Kafka reads it: a number, or text holding one (raw overrides arrive as text). */
+    private static Long number(Map<String, ?> properties, String name) {
+        Object value = properties.get(name);
+        try {
+            return switch (value) {
+                case null -> null;
+                case Number n -> n.longValue();
+                case String s -> Long.parseLong(s.trim());
+                default -> throw new IllegalStateException(name + " is not a number: " + value);
+            };
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException(name + " is not a number: '" + value + "'", e);
+        }
     }
 }

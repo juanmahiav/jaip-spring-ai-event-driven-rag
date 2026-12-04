@@ -3,6 +3,7 @@ package com.beanvisionary.common;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -37,7 +38,28 @@ class PollBudgetTest {
 
     @Test
     void anUnsetMaxBlockIsKafkasDefault() {
-        assertThat(PollBudget.maxBlock(null)).isEqualTo(Duration.ofSeconds(60));
-        assertThat(PollBudget.maxBlock("10000")).isEqualTo(Duration.ofSeconds(10));
+        assertThat(PollBudget.maxBlock(Map.of())).isEqualTo(Duration.ofSeconds(60));
+        assertThat(PollBudget.maxBlock(Map.of("max.block.ms", "10000"))).isEqualTo(Duration.ofSeconds(10));
+        assertThat(PollBudget.maxBlock(Map.of("max.block.ms", 10000))).isEqualTo(Duration.ofSeconds(10));
+    }
+
+    @Test
+    void theEffectiveConsumerSettingsAreRead() {
+        // Boot passes typed settings as numbers and raw overrides as text; both are what the consumer uses.
+        assertThatCode(() -> PollBudget.requireWithin("ai-service",
+                Map.of("max.poll.records", 1, "max.poll.interval.ms", 900_000), Duration.ofMinutes(11)))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> PollBudget.requireWithin("ai-service",
+                Map.of("max.poll.records", "1", "max.poll.interval.ms", "30000"), Duration.ofMinutes(11)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("PT30S");
+        assertThatThrownBy(() -> PollBudget.requireWithin("ai-service",
+                Map.of("max.poll.interval.ms", 900_000), Duration.ofSeconds(2)))
+                .as("unset max.poll.records is Kafka's 500").isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void aSettingThatIsNotANumberIsReported() {
+        assertThatThrownBy(() -> PollBudget.maxBlock(Map.of("max.block.ms", "10s")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("max.block.ms");
     }
 }

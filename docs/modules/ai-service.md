@@ -63,7 +63,10 @@ Kafka takes a partition away from a consumer that does not poll again within `ma
 records of that poll again, also those that were completed. Each poll therefore returns one record, and
 `KafkaPollBudget` fails startup unless the slowest request fits the interval: the embedding call and the MCP discovery,
 the model stream (`app.chat.timeout`) and the publication, each bounded by its timeout, plus the retry pause or the
-failure answer that may follow in the same poll (11 min 50 s with the defaults). A longer `OLLAMA_READ_TIMEOUT` or chat timeout needs a longer interval. The Qdrant search has no timeout of its own.
+failure answer that may follow in the same poll (11 min 50 s with the defaults). A longer `OLLAMA_READ_TIMEOUT` or chat
+timeout needs a longer interval. The Qdrant search has no timeout of its own. The check reads the settings the Kafka
+clients are built with, so an override under `spring.kafka.properties` or `spring.kafka.consumer.properties` /
+`producer.properties` (e.g. `max.poll.interval.ms`, `max.block.ms`) counts.
 
 ## Metrics
 

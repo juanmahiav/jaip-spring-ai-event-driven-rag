@@ -26,11 +26,10 @@ class KafkaPollBudget {
                     @Value("${app.tools.call-attempts:3}") int callAttempts,
                     @Value("${app.tools.call-retry-backoff:1s}") Duration retryBackoff) {
         long servers = Math.max(1, clients.stream().count());
-        Duration maxBlock = PollBudget.maxBlock(kafka.getProducer().getProperties().get("max.block.ms"));
+        Duration maxBlock = PollBudget.maxBlock(kafka.buildProducerProperties());
         Duration discovery = mcpTimeout.multipliedBy(2 * servers);
         Duration calls = mcpTimeout.multipliedBy(callAttempts).plus(retryBackoff.multipliedBy(callAttempts - 1L));
         Duration toolCall = discovery.plus(calls).plus(maxBlock).plus(maxBlock).plus(publishTimeout);
-        PollBudget.requireWithin("tool-service", kafka.getConsumer().getMaxPollRecords(),
-                kafka.getConsumer().getMaxPollInterval(), toolCall);
+        PollBudget.requireWithin("tool-service", kafka.buildConsumerProperties(), toolCall);
     }
 }

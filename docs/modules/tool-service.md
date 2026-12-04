@@ -70,7 +70,8 @@ tool that is not read-only, also that the call may still have run).
 
 As in ai-service, each poll returns one record and `KafkaPollBudget` fails startup unless the slowest tool call fits
 `max-poll-interval`: catalog refresh, every attempt of the tool call, audit record and result, each bounded by its
-timeout.
+timeout. Raw overrides under `spring.kafka.properties` or `spring.kafka.consumer.properties` / `producer.properties`
+count, as they do for the Kafka clients.
 
 ## Audit record
 
