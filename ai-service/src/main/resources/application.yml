@@ -19,6 +19,10 @@ spring:
     consumer:
       group-id: ai-service
       auto-offset-reset: earliest
+      # One record per poll, and a poll interval longer than the slowest record (KafkaPollBudget checks it at
+      # startup): otherwise Kafka hands a record that is still being processed to the group again.
+      max-poll-records: 1
+      max-poll-interval: 15m
       # Typed JSON with an explicit type-id mapping; only classes from the shared contract package are accepted.
       # ErrorHandlingDeserializer turns a malformed record into a logged error instead of a poison pill.
       value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
@@ -29,6 +33,8 @@ spring:
     producer:
       value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
       properties:
+        # send() waits at most this long for broker metadata (counted by KafkaPollBudget).
+        max.block.ms: 10000
         spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
   ai:
     chat:

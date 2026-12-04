@@ -45,6 +45,14 @@ tools itself.
 | `app.rag.top-k` / `similarity-threshold` / `query-prefix` | `4` / `0.45` / Qwen3 instruction |
 | `app.tools.allowed` | `checkSanctionsList,lookupOrder,launchCampaign` |
 | `app.chat.timeout` / `partial-chunk-chars` | `5m` / `64` |
+| `spring.kafka.consumer.max-poll-records` / `max-poll-interval` | `1` / `15m` |
+| `spring.http.clients.read-timeout` | `${OLLAMA_READ_TIMEOUT:5m}` |
+
+Kafka takes a partition away from a consumer that does not poll again within `max-poll-interval`, and delivers the
+records of that poll again, also those that were completed. Each poll therefore returns one record, and
+`KafkaPollBudget` fails startup unless the slowest request fits the interval: the embedding call and the MCP discovery,
+the model stream (`app.chat.timeout`) and the publication, each bounded by its timeout (11 min 30 s with the defaults).
+A longer `OLLAMA_READ_TIMEOUT` or chat timeout needs a longer interval. The Qdrant search has no timeout of its own.
 
 ## Metrics
 

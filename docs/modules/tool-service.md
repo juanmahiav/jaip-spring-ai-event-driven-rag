@@ -43,6 +43,10 @@ Transport errors are reported without internal details (only the exception type)
 | `app.tools.allowed` | `${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}` (empty = no tools) |
 | `app.tools.idempotency-ttl` | `24h` |
 | `app.kafka.publish-timeout` | `10s` |
+| `spring.kafka.consumer.max-poll-records` / `max-poll-interval` | `1` / `10m` |
+
+As in ai-service, each poll returns one record and `KafkaPollBudget` fails startup unless the slowest tool call fits
+`max-poll-interval`: catalog refresh, tool call, audit record and result, each bounded by its timeout.
 
 ## Audit record
 

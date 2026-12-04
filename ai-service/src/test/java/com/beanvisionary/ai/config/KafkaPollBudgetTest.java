@@ -1,0 +1,51 @@
+package com.beanvisionary.ai.config;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+
+import java.time.Duration;
+
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class KafkaPollBudgetTest {
+
+    private static final Duration READ = Duration.ofMinutes(5);
+    private static final Duration MCP = Duration.ofSeconds(30);
+    private static final Duration CHAT = Duration.ofMinutes(5);
+    private static final Duration PUBLISH = Duration.ofSeconds(10);
+
+    @Test
+    void kafkaDefaultsDoNotFitAFiveMinuteChatTimeout() {
+        // The configuration before the fix: no consumer settings, so 500 records per poll within 5 minutes.
+        assertThatThrownBy(() -> new KafkaPollBudget(new KafkaProperties(), READ, MCP, CHAT, PUBLISH))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("ai-service");
+    }
+
+    @Test
+    void oneRecordPerPollWithinFifteenMinutesFits() {
+        assertThatCode(() -> new KafkaPollBudget(shipped(), READ, MCP, CHAT, PUBLISH)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void aLongerReadTimeoutFromTheEnvironmentStopsStartup() {
+        // OLLAMA_READ_TIMEOUT=20m
+        assertThatThrownBy(() -> new KafkaPollBudget(shipped(), Duration.ofMinutes(20), MCP, CHAT, PUBLISH))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void aModelCallWithoutReadTimeoutIsNotAccepted() {
+        assertThatThrownBy(() -> new KafkaPollBudget(shipped(), null, MCP, CHAT, PUBLISH))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("read-timeout");
+    }
+
+    /** The values of application.yml. */
+    private static KafkaProperties shipped() {
+        KafkaProperties kafka = new KafkaProperties();
+        kafka.getConsumer().setMaxPollRecords(1);
+        kafka.getConsumer().setMaxPollInterval(Duration.ofMinutes(15));
+        kafka.getProducer().getProperties().put("max.block.ms", "10000");
+        return kafka;
+    }
+}
