@@ -124,6 +124,24 @@ class ChatIngestControllerTest {
     }
 
     @Test
+    void anInterruptedWaitIsUnconfirmedNotUnavailable() {
+        // The record is already with the producer: answering 503 would tell the client it was not sent.
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(new CompletableFuture<>());
+
+        Thread.currentThread().interrupt();
+        ResponseEntity<ChatIngestController.IngestResponse> response;
+        try {
+            response = controller.ingest(new ChatIngestController.IngestRequest("req-7", null, "s", "hello", null));
+        } finally {
+            assertThat(Thread.interrupted()).as("the interrupt flag is kept").isTrue();
+        }
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
+        assertThat(response.getBody().status()).isEqualTo("UNCONFIRMED");
+        assertThat(response.getBody().requestId()).isEqualTo("req-7");
+    }
+
+    @Test
     void aSendThatFailsImmediatelyReturnsServiceUnavailableWithTheRequestId() {
         when(kafka.send(anyString(), anyString(), any()))
                 .thenThrow(new KafkaException("Topic ai.requests.v1 not present in metadata after 5000 ms."));

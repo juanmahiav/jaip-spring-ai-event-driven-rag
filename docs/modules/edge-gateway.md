@@ -18,7 +18,7 @@ the browser over STOMP/WebSocket. It also serves the demo UI at `/`.
 | 400 | `REJECTED_INVALID_SESSION_ID` / `REJECTED_INVALID_REQUEST_ID` | an id is present but does not match `[a-zA-Z0-9_-]{1,64}` |
 | 409 | `REJECTED_REQUEST_ID_REUSED` | the `requestId` was already used in this session for a different question |
 | 503 | `UNAVAILABLE` | not published: Kafka rejected the record, or no broker answered within 5 s (`max.block.ms`) |
-| 504 | `UNCONFIRMED` | no acknowledgement within 5 s; the request may still be processed |
+| 504 | `UNCONFIRMED` | no acknowledgement within 5 s, or the wait was interrupted (shutdown); the request may still be processed |
 
 After a `504`, retry with the same `requestId` and the same question. What protects a retry (or a Kafka redelivery):
 

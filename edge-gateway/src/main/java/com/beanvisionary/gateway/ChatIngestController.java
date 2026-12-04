@@ -28,10 +28,11 @@ import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
  * Accepts a chat request, validates it and publishes it on {@value com.beanvisionary.common.KafkaTopics#AI_REQUESTS}.
  * The answer is delivered asynchronously on the WebSocket topic returned in {@code subscription}.
  * <p>
- * A send whose acknowledgement did not arrive in time is reported as {@code UNCONFIRMED} (504, it may still be
- * delivered) rather than as a failure, so the client can retry with the same {@code requestId}: ai-service ignores
- * requests it already answered, tool-service runs a tool at most once per request and {@code launchCampaign} honours
- * a persistent idempotency key. The limits of that guarantee are described in {@code docs/modules/edge-gateway.md}.
+ * A send whose acknowledgement did not arrive in time, or whose wait was interrupted (e.g. on shutdown), is reported as
+ * {@code UNCONFIRMED} (504, it may still be delivered) rather than as a failure, so the client can retry with the same
+ * {@code requestId}: ai-service ignores requests it already answered, tool-service runs a tool at most once per request
+ * and {@code launchCampaign} honours a persistent idempotency key. The limits of that guarantee are described in
+ * {@code docs/modules/edge-gateway.md}.
  * <p>
  * A missing {@code requestId} is generated and a missing {@code sessionId} is {@code default}. An id that is present
  * but malformed is rejected rather than replaced: a replaced requestId would make every retry a new request, and a
@@ -109,15 +110,22 @@ public class ChatIngestController {
             send.get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             logger.warn("Request {} not acknowledged within {}; it may still be delivered", requestId, sendTimeout);
-            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
-                    .body(new IngestResponse(requestId, sessionId, subscription, "UNCONFIRMED"));
+            return unconfirmed(requestId, sessionId, subscription);
         } catch (InterruptedException e) {
+            // The record was already handed to the producer, which may still deliver it: not a failure to report.
             Thread.currentThread().interrupt();
-            return unavailable(requestId, sessionId, subscription, e);
+            logger.warn("Interrupted while waiting for the acknowledgement of request {}; it may still be delivered",
+                    requestId);
+            return unconfirmed(requestId, sessionId, subscription);
         } catch (ExecutionException e) {
             return unavailable(requestId, sessionId, subscription, e);
         }
         return ResponseEntity.accepted().body(new IngestResponse(requestId, sessionId, subscription, "QUEUED"));
+    }
+
+    private static ResponseEntity<IngestResponse> unconfirmed(String requestId, String sessionId, String subscription) {
+        return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                .body(new IngestResponse(requestId, sessionId, subscription, "UNCONFIRMED"));
     }
 
     private static ResponseEntity<IngestResponse> unavailable(String requestId, String sessionId, String subscription,
