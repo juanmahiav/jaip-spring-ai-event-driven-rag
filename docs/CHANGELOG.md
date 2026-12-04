@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One-command stack**: a multi-stage Dockerfile per service, all services in `docker/compose.yml` with
   healthchecks (except Tempo, whose image has no shell), environment-based configuration (`docker/.env.example`), demo knowledge base loaded by `kb-seed`,
   demo UI served by `edge-gateway`.
-- **Tests**: 118 tests, including Testcontainers integration tests with Kafka and Qdrant; the LLM is a scripted test
+- **Tests**: 129 tests, including Testcontainers integration tests with Kafka and Qdrant; the LLM is a scripted test
   double.
 - **RAG evaluation**: `rag-eval` module, 34 labelled questions in English and Spanish, embedding model comparison,
   threshold calibration and answer scoring (`eval/run-eval.sh`, reports in `eval/reports/`).
@@ -280,7 +280,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | **Model Support** | Local only | ✅ Local + Cloud | ✅ Local + Cloud, configurable |
 | **WebSocket Support** | ❌ | ✅ Native + SockJS | ✅ Explicit origins |
 | **CORS Support** | ❌ | ✅ Full configuration | ✅ |
-| **Code Quality** | Lombok | ✅ Standard Java | 118 tests, CI |
+| **Code Quality** | Lombok | ✅ Standard Java | 129 tests, CI |
 | **MCP** | ❌ | REST endpoint | ✅ Real MCP server and client |
 | **Observability** | Metrics only | Metrics only | ✅ Metrics, dashboard, traces |
 | **RAG evaluation** | ❌ | ❌ | ✅ |
