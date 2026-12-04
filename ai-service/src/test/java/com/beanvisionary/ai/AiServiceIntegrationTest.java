@@ -238,14 +238,21 @@ class AiServiceIntegrationTest {
     }
 
     @Test
-    void modelOutagesProduceAnExplicitAnswer() {
+    void modelOutagesProduceAnExplicitAnswerThatIsFinal() {
         model.streamError();
         String requestId = send("What is the refund policy?");
 
         try (TopicProbe responses = new TopicProbe(kafka.getBootstrapServers(), KafkaTopics.AI_RESPONSES)) {
             ChatResponse answer = responses.await(ChatResponse.class, r -> r.requestId().equals(requestId), Duration.ofSeconds(30));
             assertThat(answer.answer()).contains("language model is not available");
+            // The gateway already forwarded that answer, so a retry or a redelivery must not produce a second one.
+            model.streamText("Refunds are accepted within 30 days.");
+            send(requestId, "What is the refund policy?");
+            List<ChatResponse> finals = responses.all(ChatResponse.class, r -> r.requestId().equals(requestId)
+                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(5));
+            assertThat(finals).hasSize(1);
         }
+        assertThat(model.prompts()).hasSize(1);
     }
 
     private String send(String query) {

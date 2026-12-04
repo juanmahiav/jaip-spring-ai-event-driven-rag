@@ -42,6 +42,8 @@ public class ChatOrchestrator {
     private static final Logger log = LoggerFactory.getLogger(ChatOrchestrator.class);
     static final String REUSED_ID_ANSWER = "This request id was already used in this session for a different question. "
             + "Send the new question with a new request id.";
+    static final String MODEL_ERROR_ANSWER = "Sorry, the language model is not available right now. "
+            + "Please ask again later.";
 
     private final ChatClient chatClient;
     private final RetrievalService retrieval;
@@ -80,8 +82,10 @@ public class ChatOrchestrator {
     /**
      * A request is marked as processed only after its final answer or tool call was acknowledged by Kafka, so a
      * client retry with the same session and requestId (or a redelivery) neither streams the answer again nor proposes
-     * the tool call twice. Failures leave it eligible for retry. A processed requestId sent again with a different
-     * question is answered with an explicit rejection instead of being ignored.
+     * the tool call twice. A failure to publish leaves it eligible for retry. A model failure is answered with an
+     * apology, which is the final answer of the request like any other: the gateway forwards one final answer per
+     * request, so a second answer produced by a retry would never reach the user. A processed requestId sent again
+     * with a different question is answered with an explicit rejection instead of being ignored.
      */
     void handle(ChatRequest request) {
         String key = "request:" + RequestKeys.scope(request.sessionId(), request.requestId());
@@ -123,8 +127,8 @@ public class ChatOrchestrator {
         } catch (RuntimeException e) {
             log.error("Model call failed for request {}", request.requestId(), e);
             publisher.answer(request.requestId(), request.userId(), request.sessionId(),
-                    "Sorry, the language model is not available right now. Please try again later.",
-                    List.of(), context.sourceIds());
+                    MODEL_ERROR_ANSWER, List.of(), context.sourceIds());
+            processed.markDone(key, fingerprint);
             count("model_error");
             return;
         }
