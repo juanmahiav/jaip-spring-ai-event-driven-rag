@@ -85,7 +85,9 @@ public class ChatOrchestrator {
      * the tool call twice. A failure to publish leaves it eligible for retry. A model failure is answered with an
      * apology, which is the final answer of the request like any other: the gateway forwards one final answer per
      * request, so a second answer produced by a retry would never reach the user. A processed requestId sent again
-     * with a different question is answered with an explicit rejection instead of being ignored.
+     * with a different question gets an explicit rejection instead of being ignored. The rejection is not a final
+     * answer: the answer of the question first accepted under that id (e.g. a tool result still on its way) must still
+     * reach the client.
      */
     void handle(ChatRequest request) {
         String key = key(request);
@@ -98,8 +100,7 @@ public class ChatOrchestrator {
             }
             log.warn("Request id {} was already used in session {} for a different question; rejected",
                     request.requestId(), request.sessionId());
-            publisher.answer(request.requestId(), request.userId(), request.sessionId(), REUSED_ID_ANSWER,
-                    List.of(), List.of());
+            publisher.reject(request.requestId(), request.userId(), request.sessionId(), REUSED_ID_ANSWER);
             count("rejected_reused_id");
             return;
         }

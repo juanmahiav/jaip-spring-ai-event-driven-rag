@@ -59,11 +59,27 @@ class ResponsePublisherTest {
     }
 
     @Test
+    void aRejectionIsPublishedAsSuchAndAcknowledged() {
+        List<ChatResponse> sent = new CopyOnWriteArrayList<>();
+        when(kafka.send(eq(AI_RESPONSES), anyString(), any())).thenAnswer(invocation -> {
+            sent.add(invocation.getArgument(2));
+            return CompletableFuture.completedFuture(mock(SendResult.class));
+        });
+
+        publisher.reject("r-1", "u-1", "s-1", "This request id was already used.");
+
+        assertThat(sent).singleElement().satisfies(r -> {
+            assertThat(r.kind()).isEqualTo(ChatResponse.Kind.REJECTED);
+            assertThat(r.answer()).isEqualTo("This request id was already used.");
+        });
+    }
+
+    @Test
     void lostChunksDoNotTurnTheAnswerIntoAModelError() {
         List<ChatResponse> finals = new CopyOnWriteArrayList<>();
         when(kafka.send(eq(AI_RESPONSES), anyString(), any())).thenAnswer(invocation -> {
             ChatResponse response = invocation.getArgument(2);
-            if (response.answer().startsWith(ChatResponse.PARTIAL_PREFIX)) {
+            if (response.kind() == ChatResponse.Kind.PARTIAL) {
                 throw new TimeoutException("no metadata within max.block.ms");
             }
             finals.add(response);

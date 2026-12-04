@@ -95,17 +95,32 @@ function setStatus(entry, text, failed, retry) {
   entry.retryBtn.hidden = !retry;
 }
 
+const PARTIAL_PREFIX = '[partial]';
+
+/** PARTIAL, FINAL or REJECTED; a reply without kind (older services) is classified by the partial prefix. */
+function kindOf(payload) {
+  if (payload.kind) return payload.kind;
+  return (payload.answer || '').startsWith(PARTIAL_PREFIX) ? 'PARTIAL' : 'FINAL';
+}
+
 /** Routes a reply to the card of its request; late partials and repeated finals are ignored. */
 function onReply(payload) {
   const requestId = payload.requestId;
   let entry = requests.get(requestId);
   if (!entry) entry = createCard(requestId, '(question sent from another page of this session)');
   const answer = payload.answer || '';
-  if (answer.startsWith('[partial]')) {
+  const kind = kindOf(payload);
+  if (kind === 'PARTIAL') {
     if (entry.done) return;
-    entry.text += answer.substring('[partial]'.length);   // partials carry only the new text
+    // Partials carry only the new text, after the prefix.
+    entry.text += answer.startsWith(PARTIAL_PREFIX) ? answer.substring(PARTIAL_PREFIX.length) : answer;
     entry.textEl.textContent = entry.text;
     setStatus(entry, 'streaming…', false, false);
+    return;
+  }
+  if (kind === 'REJECTED') {
+    // Not the answer of the request: the question first sent with this id may still be answered.
+    if (!entry.done) setStatus(entry, 'Rejected: ' + answer, true, false);
     return;
   }
   if (entry.done) { log('Ignored a repeated final answer for ' + requestId); return; }

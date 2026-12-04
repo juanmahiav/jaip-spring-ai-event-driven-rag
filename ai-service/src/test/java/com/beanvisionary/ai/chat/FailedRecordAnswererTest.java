@@ -48,6 +48,19 @@ class FailedRecordAnswererTest {
     }
 
     @Test
+    void aReusedIdWhoseRejectionFailedIsRejectedAgainNotAnswered() {
+        // The id is bound to another question whose answer may still come: a final answer would hide it.
+        processed.markDone(ChatOrchestrator.key(request), RequestKeys.fingerprint("Launch the spring campaign"));
+
+        answerer.accept(record(KafkaTopics.AI_REQUESTS, request), new IllegalStateException("boom"));
+
+        verify(publisher).reject("r-1", "u-1", "s-1", ChatOrchestrator.REUSED_ID_ANSWER);
+        verify(publisher, never()).answer(any(), any(), any(), any(), anyList(), anyList());
+        assertThat(processed.fingerprint(ChatOrchestrator.key(request)))
+                .contains(RequestKeys.fingerprint("Launch the spring campaign"));
+    }
+
+    @Test
     void aFailedToolResultIsAnsweredWithoutTheModel() {
         when(composer.composeWithoutModel(result)).thenReturn("Result of lookupOrder: {\"found\":true}");
 

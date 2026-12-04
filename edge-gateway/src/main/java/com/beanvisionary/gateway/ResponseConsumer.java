@@ -8,6 +8,8 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.Locale;
+
 import static com.beanvisionary.common.KafkaTopics.AI_RESPONSES;
 
 /**
@@ -17,6 +19,11 @@ import static com.beanvisionary.common.KafkaTopics.AI_RESPONSES;
  * record is redelivered and the final answer is published again. The gateway forwards the final answer of a request
  * (session and requestId) once and drops later copies and any partial chunk that arrives after it. Records of one
  * request share a partition (key = requestId), so they are handled in order by one listener thread.
+ * <p>
+ * Events are classified by their {@code kind} ({@link ChatResponse#effectiveKind()}), not by the answer text. A
+ * rejection (the requestId is already bound to another question) is always forwarded and does not complete the
+ * request: the answer of the question first accepted under that id may still arrive, e.g. after a gateway restart
+ * that forgot the original claim.
  */
 @Service
 public class ResponseConsumer {
@@ -36,15 +43,16 @@ public class ResponseConsumer {
     @KafkaListener(topics = AI_RESPONSES, groupId = "edge-gateway")
     public void forward(ChatResponse resp) {
         String sessionId = resp.sessionId() != null ? resp.sessionId() : "default";
-        boolean partial = resp.answer() != null && resp.answer().startsWith(ChatResponse.PARTIAL_PREFIX);
-        if (resp.requestId() != null && requests.answered(sessionId, resp.requestId())) {
+        ChatResponse.Kind kind = resp.effectiveKind();
+        if (kind != ChatResponse.Kind.REJECTED && resp.requestId() != null
+                && requests.answered(sessionId, resp.requestId())) {
             log.info("Dropping a {} for request {}: its final answer was already delivered",
-                    partial ? "partial chunk" : "repeated final answer", resp.requestId());
-            meters.counter("gateway.responses.dropped", "kind", partial ? "partial" : "final").increment();
+                    kind == ChatResponse.Kind.PARTIAL ? "partial chunk" : "repeated final answer", resp.requestId());
+            meters.counter("gateway.responses.dropped", "kind", kind.name().toLowerCase(Locale.ROOT)).increment();
             return;
         }
         ws.convertAndSend("/topic/replies." + sessionId, resp);
-        if (!partial && resp.requestId() != null) {
+        if (kind == ChatResponse.Kind.FINAL && resp.requestId() != null) {
             requests.markAnswered(sessionId, resp.requestId());
         }
     }

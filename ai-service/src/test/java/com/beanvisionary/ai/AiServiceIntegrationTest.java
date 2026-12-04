@@ -121,7 +121,7 @@ class AiServiceIntegrationTest {
 
         try (TopicProbe responses = new TopicProbe(kafka.getBootstrapServers(), KafkaTopics.AI_RESPONSES)) {
             ChatResponse answer = responses.await(ChatResponse.class,
-                    r -> r.requestId().equals(requestId) && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX),
+                    r -> r.requestId().equals(requestId) && r.kind() != ChatResponse.Kind.PARTIAL,
                     Duration.ofSeconds(30));
 
             assertThat(answer.answer()).isEqualTo("You can get a full refund within 30 days of delivery.");
@@ -204,11 +204,11 @@ class AiServiceIntegrationTest {
 
         try (TopicProbe responses = new TopicProbe(kafka.getBootstrapServers(), KafkaTopics.AI_RESPONSES)) {
             responses.await(ChatResponse.class, r -> r.requestId().equals(requestId)
-                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(30));
+                    && r.kind() != ChatResponse.Kind.PARTIAL, Duration.ofSeconds(30));
             send(requestId, "What is the refund policy?");   // client retry, e.g. after a 504 UNCONFIRMED
 
             List<ChatResponse> finals = responses.all(ChatResponse.class, r -> r.requestId().equals(requestId)
-                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(3));
+                    && r.kind() != ChatResponse.Kind.PARTIAL, Duration.ofSeconds(3));
             assertThat(finals).hasSize(1);
         }
         assertThat(model.prompts()).hasSize(1);
@@ -223,19 +223,20 @@ class AiServiceIntegrationTest {
         try (TopicProbe responses = new TopicProbe(kafka.getBootstrapServers(), KafkaTopics.AI_RESPONSES)) {
             send(requestId, "session-a", "What is the refund policy?");
             responses.await(ChatResponse.class, r -> r.requestId().equals(requestId) && r.sessionId().equals("session-a")
-                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(30));
+                    && r.kind() != ChatResponse.Kind.PARTIAL, Duration.ofSeconds(30));
             // Same id from another session: a different request, answered normally.
             send(requestId, "session-b", "How much coffee for a pour-over?");
             ChatResponse other = responses.await(ChatResponse.class, r -> r.requestId().equals(requestId)
-                    && r.sessionId().equals("session-b") && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX),
+                    && r.sessionId().equals("session-b") && r.kind() != ChatResponse.Kind.PARTIAL,
                     Duration.ofSeconds(30));
             assertThat(other.answer()).contains("sixteen grams");
             // Same id and session with another question: rejected explicitly, the model is not called.
             send(requestId, "session-a", "How much coffee for a pour-over?");
             List<ChatResponse> finals = responses.all(ChatResponse.class, r -> r.requestId().equals(requestId)
-                    && r.sessionId().equals("session-a") && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX),
+                    && r.sessionId().equals("session-a") && r.kind() != ChatResponse.Kind.PARTIAL,
                     Duration.ofSeconds(5));
-            assertThat(finals).hasSize(2);
+            assertThat(finals).extracting(ChatResponse::kind)
+                    .containsExactly(ChatResponse.Kind.FINAL, ChatResponse.Kind.REJECTED);
             assertThat(finals.getLast().answer()).contains("already used in this session for a different question");
         }
         assertThat(model.prompts()).hasSize(2);
@@ -253,7 +254,7 @@ class AiServiceIntegrationTest {
             model.streamText("Refunds are accepted within 30 days.");
             send(requestId, "What is the refund policy?");
             List<ChatResponse> finals = responses.all(ChatResponse.class, r -> r.requestId().equals(requestId)
-                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(5));
+                    && r.kind() != ChatResponse.Kind.PARTIAL, Duration.ofSeconds(5));
             assertThat(finals).hasSize(1);
         }
         assertThat(model.prompts()).hasSize(1);
@@ -270,7 +271,7 @@ class AiServiceIntegrationTest {
             // Final like any other answer: a retry of the same request is ignored.
             send(requestId, "What is the refund policy?");
             List<ChatResponse> finals = responses.all(ChatResponse.class, r -> r.requestId().equals(requestId)
-                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(5));
+                    && r.kind() != ChatResponse.Kind.PARTIAL, Duration.ofSeconds(5));
             assertThat(finals).hasSize(1);
         }
         verify(toolDefinitions, times(4)).definitions();

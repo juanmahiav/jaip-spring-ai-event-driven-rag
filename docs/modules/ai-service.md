@@ -16,7 +16,7 @@ tools itself.
 4. The prompt (`PromptTemplates.ANSWER_SYSTEM` with the retrieved context, plus the user question) is streamed through
    `ChatClient` on top of `OllamaChatModel`. `spring.ai.chat.client.tool-calling.enabled=false` makes `ChatClient`
    return the tool calls proposed by the model instead of executing them.
-5. Streamed text is published as partial `ChatResponse`s (`[partial]` prefix, chunks of about 64 characters) on
+5. Streamed text is published as partial `ChatResponse`s (`kind=PARTIAL`, chunks of about 64 characters) on
    `ai.responses.v1`. The model streams on a Reactor thread; each chunk is handled inside the Kafka listener's
    observation, so the partial answers belong to the request's trace like the final one. Chunks are not
    acknowledged: one that cannot be sent is logged and skipped, since the final answer carries the whole text.
@@ -37,7 +37,10 @@ tools itself.
    with an apology (`outcome=model_error`), which is final like any other answer: the user asks again with a new
    `requestId` (the UI does this for every question). The same `requestId` in another
    session is another request. A processed `requestId` sent again in the same session with a different question is
-   not ignored silently: it is answered with an explicit rejection (the gateway normally rejects it first with `409`).
+   not ignored silently: it gets an explicit rejection (the gateway normally rejects it first with `409`), published
+   with `kind=REJECTED`. A rejection is not a final answer: after a gateway restart that forgot the original claim,
+   the answer of the question first accepted under that id (e.g. a tool result still on its way) still reaches the
+   client.
    An acknowledgement that arrives after `app.kafka.publish-timeout` makes the record look failed, so the answer can
    be published twice; the gateway forwards only the first final answer of a request.
 9. A record whose listener keeps failing is tried four times in all (`app.kafka.retry.*`), with a pause of 2, 4 and

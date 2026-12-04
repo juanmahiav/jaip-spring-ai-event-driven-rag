@@ -46,17 +46,20 @@ topic the client subscribed to.
 
 ## WebSocket
 
-STOMP endpoints `/ws` and `/ws-sockjs` (SockJS). `ResponseConsumer` forwards each `ChatResponse` from
-`ai.responses.v1` to the session topic. Partial chunks start with `[partial]` and contain only new text; the final
-message has the full answer, `toolCalls` and `citations`. Every message carries its `requestId`, so a client with
-several questions in flight routes each reply to its question. The bundled UI creates a `requestId` per question
-(`crypto.randomUUID`, or random bytes outside a secure context), shows one answer card per request and offers a retry
-with the same id after a `504` or `503`.
+STOMP endpoints `/ws` and `/ws-sockjs` (SockJS). `ResponseConsumer` forwards each `ChatResponse` from `ai.responses.v1`
+to the session topic. `kind` says what each message is: `PARTIAL` chunks contain only new text (after a `[partial]`
+prefix kept for older clients), the `FINAL` message has the full answer, `toolCalls` and `citations`, and `REJECTED`
+says the `requestId` is already bound to another question. Consumers classify by `kind`, never by the text, so an answer
+may start with `[partial]`; a message without `kind` (older services) is classified by the prefix. Every message carries
+its `requestId`, so a client with several questions in flight routes each reply to its question. The bundled UI creates
+a `requestId` per question (`crypto.randomUUID`, or random bytes outside a secure context), shows one answer card per
+request and offers a retry with the same id after a `504` or `503`.
 
 ai-service publishes at least once: if a broker acknowledgement arrives after it stopped waiting, the input is
 redelivered and the final answer is published again. The gateway forwards the final answer of a request (session and
 `requestId`) once, and drops later copies and partial chunks that arrive after it (counter
-`gateway_responses_dropped_total`).
+`gateway_responses_dropped_total`). A `REJECTED` message is always forwarded and does not complete the request, so it
+cannot hide the answer of the question first accepted under that id.
 
 Same-origin connections are always allowed; other origins must be listed in `APP_CORS_ALLOWED_ORIGINS`, which is also
 registered as the CORS configuration of `/api/**` in Spring MVC (`CorsConfig`). No wildcards.

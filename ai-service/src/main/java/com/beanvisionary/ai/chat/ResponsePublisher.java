@@ -65,6 +65,15 @@ public class ResponsePublisher {
                 "final answer for request " + requestId);
     }
 
+    /**
+     * Publishes a rejection of the request and waits for the acknowledgement. Unlike a final answer, it does not
+     * complete the request: the gateway forwards it without closing the request accepted under that id.
+     */
+    public void reject(String requestId, String userId, String sessionId, String reason) {
+        confirm(kafka.send(AI_RESPONSES, requestId, ChatResponse.rejected(requestId, userId, sessionId, reason)),
+                "rejection of request " + requestId);
+    }
+
     /** Publishes a tool call and waits for the acknowledgement. */
     public void toolCall(ToolCallEvent event) {
         confirm(kafka.send(AI_TOOL_CALLS, event.requestId(), event), "tool call for request " + event.requestId());

@@ -11,6 +11,7 @@ import org.springframework.kafka.listener.ConsumerRecordRecoverer;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Last step for a record that still fails after the listener retries ({@code app.kafka.retry.*}): instead of skipping
@@ -18,7 +19,8 @@ import java.util.List;
  * handled, like any other final answer.
  * <ul>
  *   <li>A chat request gets an apology. Whether a tool call was already published is unknown, so the answer asks to
- *   check before repeating an action.</li>
+ *   check before repeating an action. A request whose id is already bound to another question gets the rejection
+ *   instead, which does not complete the other question's request.</li>
  *   <li>A tool result gets its answer without the second model pass ({@link ToolAnswerComposer#composeWithoutModel}):
  *   the tool did run.</li>
  * </ul>
@@ -47,12 +49,7 @@ public class FailedRecordAnswerer implements ConsumerRecordRecoverer {
                 record.offset(), exception.toString());
         try {
             switch (record.value()) {
-                case ChatRequest request when request.requestId() != null -> {
-                    publisher.answer(request.requestId(), request.userId(), request.sessionId(), FAILED_REQUEST_ANSWER,
-                            List.of(), List.of());
-                    processed.markDone(ChatOrchestrator.key(request), RequestKeys.fingerprint(request.query()));
-                    log.warn("Request {} answered with the failure notice", request.requestId());
-                }
+                case ChatRequest request when request.requestId() != null -> answerFailed(request);
                 case ToolResultEvent result when result.requestId() != null -> {
                     publisher.answer(result.requestId(), result.userId(), result.sessionId(),
                             composer.composeWithoutModel(result), List.of(new ToolCall(result.tool(), result.args())),
@@ -65,6 +62,26 @@ public class FailedRecordAnswerer implements ConsumerRecordRecoverer {
         } catch (RuntimeException e) {
             log.error("The failure answer could not be published either; the request is left unanswered: {}",
                     e.toString());
+        }
+    }
+
+    private void answerFailed(ChatRequest request) {
+        String key = ChatOrchestrator.key(request);
+        String fingerprint = RequestKeys.fingerprint(request.query());
+        Optional<String> previous = processed.fingerprint(key);
+        if (previous.isPresent() && !previous.get().equals(fingerprint)) {
+            // The id is bound to another question, whose answer may still be on its way: only its rejection failed.
+            // A final answer here would complete that request in the gateway and hide its real answer.
+            publisher.reject(request.requestId(), request.userId(), request.sessionId(),
+                    ChatOrchestrator.REUSED_ID_ANSWER);
+            log.warn("Request {} rejected as a reused id after the retries", request.requestId());
+        } else if (previous.isPresent()) {
+            log.info("Request {} was already answered; nothing to publish", request.requestId());
+        } else {
+            publisher.answer(request.requestId(), request.userId(), request.sessionId(), FAILED_REQUEST_ANSWER,
+                    List.of(), List.of());
+            processed.markDone(key, fingerprint);
+            log.warn("Request {} answered with the failure notice", request.requestId());
         }
     }
 }
