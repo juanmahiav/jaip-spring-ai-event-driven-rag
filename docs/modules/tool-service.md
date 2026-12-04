@@ -59,6 +59,7 @@ tool that is not read-only, also that the call may still have run).
 | `app.tools.idempotency-key-tools` | `launchCampaign` |
 | `app.kafka.publish-timeout` | `10s` |
 | `spring.kafka.consumer.max-poll-records` / `max-poll-interval` | `1` / `10m` |
+| `spring.kafka.consumer.properties.connections.max.idle.ms` | `660000` (above the poll interval) |
 
 As in ai-service, each poll returns one record and `KafkaPollBudget` fails startup unless the slowest tool call fits
 `max-poll-interval`: catalog refresh, every attempt of the tool call, audit record and result, each bounded by its

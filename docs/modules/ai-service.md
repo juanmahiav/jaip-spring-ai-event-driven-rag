@@ -48,6 +48,7 @@ tools itself.
 | `app.tools.allowed` | `checkSanctionsList,lookupOrder,launchCampaign` |
 | `app.chat.timeout` / `partial-chunk-chars` | `5m` / `64` |
 | `spring.kafka.consumer.max-poll-records` / `max-poll-interval` | `1` / `15m` |
+| `spring.kafka.consumer.properties.connections.max.idle.ms` | `960000` (above the poll interval) |
 | `spring.http.clients.read-timeout` | `${OLLAMA_READ_TIMEOUT:5m}` |
 
 Kafka takes a partition away from a consumer that does not poll again within `max-poll-interval`, and delivers the
