@@ -32,6 +32,10 @@ import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
  * delivered) rather than as a failure, so the client can retry with the same {@code requestId}: ai-service ignores
  * requests it already answered, tool-service runs a tool at most once per request and {@code launchCampaign} honours
  * a persistent idempotency key. The limits of that guarantee are described in {@code docs/modules/edge-gateway.md}.
+ * <p>
+ * A missing {@code requestId} is generated and a missing {@code sessionId} is {@code default}. An id that is present
+ * but malformed is rejected rather than replaced: a replaced requestId would make every retry a new request, and a
+ * replaced sessionId would send the answer to a topic the client is not subscribed to.
  */
 @RestController
 @RequestMapping("/api/chat")
@@ -39,6 +43,7 @@ public class ChatIngestController {
 
     private static final Logger logger = LoggerFactory.getLogger(ChatIngestController.class);
     private static final Pattern VALID_ID = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
+    static final String DEFAULT_SESSION = "default";
 
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final RequestTracker requests;
@@ -63,10 +68,18 @@ public class ChatIngestController {
 
     @PostMapping
     public ResponseEntity<IngestResponse> ingest(@RequestBody IngestRequest body) {
-        String requestId = body.requestId() != null && VALID_ID.matcher(body.requestId()).matches()
-                ? body.requestId() : UUID.randomUUID().toString();
-        String sessionId = sanitize(body.sessionId());
+        String sessionId = isBlank(body.sessionId()) ? DEFAULT_SESSION : body.sessionId();
+        String requestId = isBlank(body.requestId()) ? UUID.randomUUID().toString() : body.requestId();
+        if (!VALID_ID.matcher(sessionId).matches()) {
+            logger.warn("Rejected a request with an invalid sessionId");
+            return ResponseEntity.badRequest().body(new IngestResponse(null, null, null, "REJECTED_INVALID_SESSION_ID"));
+        }
         String subscription = "/topic/replies." + sessionId;
+        if (!VALID_ID.matcher(requestId).matches()) {
+            logger.warn("Rejected a request with an invalid requestId in session {}", sessionId);
+            return ResponseEntity.badRequest()
+                    .body(new IngestResponse(null, sessionId, subscription, "REJECTED_INVALID_REQUEST_ID"));
+        }
 
         if (body.query() == null || body.query().isBlank()) {
             return ResponseEntity.badRequest().body(new IngestResponse(requestId, sessionId, subscription, "REJECTED_EMPTY_QUERY"));
@@ -114,14 +127,7 @@ public class ChatIngestController {
                 .body(new IngestResponse(requestId, sessionId, subscription, "UNAVAILABLE"));
     }
 
-    private static String sanitize(String sessionId) {
-        if (sessionId == null || sessionId.isBlank()) {
-            return "default";
-        }
-        if (VALID_ID.matcher(sessionId).matches()) {
-            return sessionId;
-        }
-        logger.warn("Invalid sessionId format, using 'default'");
-        return "default";
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

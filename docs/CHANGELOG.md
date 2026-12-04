@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Delivery guarantees**: final answers and tool calls wait for the Kafka acknowledgement and are redelivered on
   failure; ai-service ignores requests it already answered and tool-service runs a tool at most once per request
   (audited as `duplicate` on replay). Requests are identified by session and `requestId`; reusing an id in the same
-  session for a different question is rejected (`409 REJECTED_REQUEST_ID_REUSED`). `POST /api/chat` answers
+  session for a different question is rejected (`409 REJECTED_REQUEST_ID_REUSED`), and a malformed id with `400`
+  instead of being replaced. `POST /api/chat` answers
   `504 UNCONFIRMED` when the broker did not acknowledge in time, so clients can retry with the same `requestId`, and
   `503 UNAVAILABLE` when the record was not published (also when no broker answered within 5 s). The gateway forwards
   the final answer of a request once, even if ai-service published it twice after a late acknowledgement.

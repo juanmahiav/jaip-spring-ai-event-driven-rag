@@ -73,13 +73,40 @@ class ChatIngestControllerTest {
     }
 
     @Test
-    void invalidSessionIdsCannotTargetOtherTopics() {
+    void invalidSessionIdsAreRejectedInsteadOfAnsweredOnAnotherTopic() {
+        ResponseEntity<ChatIngestController.IngestResponse> response = controller.ingest(
+                new ChatIngestController.IngestRequest("req-1", null, "abc/../admin*", "hello", null));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody().status()).isEqualTo("REJECTED_INVALID_SESSION_ID");
+        assertThat(response.getBody().sessionId()).isNull();
+        assertThat(response.getBody().subscription()).isNull();
+        verifyNoInteractions(kafka);
+    }
+
+    @Test
+    void invalidRequestIdsAreRejectedInsteadOfReplaced() {
+        // A replaced id would make every retry of an unconfirmed send a new request.
+        ResponseEntity<ChatIngestController.IngestResponse> response = controller.ingest(
+                new ChatIngestController.IngestRequest("order 42?", null, "session-1", "hello", null));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody().status()).isEqualTo("REJECTED_INVALID_REQUEST_ID");
+        assertThat(response.getBody().requestId()).isNull();
+        verifyNoInteractions(kafka);
+    }
+
+    @Test
+    void missingIdsGetAGeneratedRequestIdAndTheDefaultSession() {
         when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
 
         ResponseEntity<ChatIngestController.IngestResponse> response = controller.ingest(
-                new ChatIngestController.IngestRequest(null, null, "abc/../admin*", "hello", null));
+                new ChatIngestController.IngestRequest(" ", null, null, "hello", null));
 
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         assertThat(response.getBody().sessionId()).isEqualTo("default");
+        assertThat(response.getBody().subscription()).isEqualTo("/topic/replies.default");
+        assertThat(response.getBody().requestId()).matches("[0-9a-f-]{36}");
     }
 
     @Test

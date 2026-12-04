@@ -15,6 +15,7 @@ the browser over STOMP/WebSocket. It also serves the demo UI at `/`.
 |---|---|---|
 | 202 | `QUEUED` | published on `ai.requests.v1` |
 | 400 | `REJECTED_EMPTY_QUERY` / `REJECTED_QUERY_TOO_LONG` | empty query or longer than `APP_CHAT_MAX_QUERY_LENGTH` (2000) |
+| 400 | `REJECTED_INVALID_SESSION_ID` / `REJECTED_INVALID_REQUEST_ID` | an id is present but does not match `[a-zA-Z0-9_-]{1,64}` |
 | 409 | `REJECTED_REQUEST_ID_REUSED` | the `requestId` was already used in this session for a different question |
 | 503 | `UNAVAILABLE` | not published: Kafka rejected the record, or no broker answered within 5 s (`max.block.ms`) |
 | 504 | `UNCONFIRMED` | no acknowledgement within 5 s; the request may still be processed |
@@ -39,7 +40,9 @@ gateway remembers which question each id was used for (`RequestTracker`, `app.de
 retry of the same question is published again, while the same id with a different question gets `409`.
 
 The response includes `subscription`, the WebSocket topic `/topic/replies.{sessionId}`. Session and request ids must
-match `[a-zA-Z0-9_-]{1,64}`; invalid session ids fall back to `default`.
+match `[a-zA-Z0-9_-]{1,64}`. A missing `requestId` is generated and a missing `sessionId` is `default`; an id that is
+present but malformed is rejected with `400`, not replaced, so a retry keeps its `requestId` and the answer goes to the
+topic the client subscribed to.
 
 ## WebSocket
 

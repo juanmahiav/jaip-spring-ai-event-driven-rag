@@ -125,7 +125,13 @@ function onReply(payload) {
 
 function connect() {
   if (stompClient) { log('Already connected'); return; }
-  sessionId = document.getElementById('sessionId').value.trim() || 'default';
+  const chosen = document.getElementById('sessionId').value.trim() || 'default';
+  // The gateway rejects other session ids (400 REJECTED_INVALID_SESSION_ID).
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(chosen)) {
+    log('Invalid session id: use 1-64 letters, digits, "-" or "_"');
+    return;
+  }
+  sessionId = chosen;
   document.getElementById('sessionId').readOnly = true;
   stompClient = Stomp.over(new SockJS('/ws-sockjs'));
   stompClient.debug = null;
