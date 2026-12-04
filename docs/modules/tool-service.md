@@ -39,6 +39,10 @@ whether the tool is safe to repeat:
   instead of replaying the outage;
 - any other tool is called once, and its failure is recorded and replayed, because the call may have run.
 
+Only the MCP call is repeated. The outcome is recorded before the audit record is sent: if that send fails, the
+listener fails and the redelivered call replays the recorded outcome (audited as `duplicate`) instead of calling the
+tool again.
+
 The ledger is in memory: it is lost on restart and not shared between instances. After a restart, `launchCampaign`
 still runs once per request because the MCP server honours the idempotency key; a read-only tool may run again, which
 has no side effect.

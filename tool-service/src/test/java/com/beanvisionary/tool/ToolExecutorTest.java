@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -45,6 +46,29 @@ class ToolExecutorTest {
 
     private static ToolCallEvent call(String tool, Map<String, Object> args) {
         return new ToolCallEvent("r-1", "u-1", "s-1", "where is my order?", tool, args, List.of("doc:1"), Instant.now());
+    }
+
+    @Test
+    void anAuditFailureAfterASuccessfulCallDoesNotRepeatTheCallOrReplaceItsResult() {
+        for (McpToolGateway.DiscoveredTool tool : List.of(lookupOrder, campaign)) {
+            String name = tool.tool().name();
+            Map<String, Object> args = name.equals("lookupOrder") ? Map.of("orderId", "A1234") : Map.of("budget", 250);
+            ToolCallEvent call = new ToolCallEvent("r-" + name, "u-1", "s-1", "question", name, args, List.of(),
+                    Instant.now());
+            when(gateway.find(name)).thenReturn(Optional.of(tool));
+            when(gateway.call(eq(tool), anyMap(), anyString())).thenReturn(ok("{\"done\":true}"));
+            when(audit.record(eq(call), eq(ToolPolicy.ALLOWED), any()))
+                    .thenThrow(new org.apache.kafka.common.errors.TimeoutException("no metadata within max.block.ms"));
+
+            assertThatThrownBy(() -> executor.execute(call))
+                    .isInstanceOf(org.apache.kafka.common.errors.TimeoutException.class);
+            ToolResultEvent redelivered = executor.execute(call);
+
+            assertThat(redelivered.status()).as(name).isEqualTo(Status.SUCCESS);
+            assertThat(redelivered.result()).as(name).containsEntry("done", true);
+            verify(gateway, times(1)).call(eq(tool), anyMap(), anyString());
+            verify(audit).record(eq(call), eq(ToolPolicy.DUPLICATE), any());
+        }
     }
 
     @Test

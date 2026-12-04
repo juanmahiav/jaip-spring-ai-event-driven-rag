@@ -29,6 +29,9 @@ import java.util.stream.Collectors;
  * {@code app.tools.idempotency-key-tools} because the server runs it once per key. If it still gets no answer, the
  * failure is not recorded in the ledger, so a redelivery tries again instead of replaying the outage. A tool that is
  * not safe to repeat is called once, and its failure is recorded because the call may have run.
+ * <p>
+ * Only the MCP call is repeated. The outcome is recorded in the ledger before the audit record is sent, so an audit
+ * failure (which fails the listener) leads to a redelivery that replays the real outcome.
  */
 @Service
 public class ToolExecutor {
@@ -93,35 +96,45 @@ public class ToolExecutor {
         int attempts = repeatable ? callAttempts : 1;
         String key = ExecutionLedger.idempotencyKey(call);
         long start = System.nanoTime();
-        for (int attempt = 1; ; attempt++) {
+        McpSchema.CallToolResult response = null;
+        RuntimeException failure = null;
+        int attempt = 0;
+        // Only the MCP call is repeated: recording and auditing the outcome happen once, after the loop, so a failure
+        // there can neither trigger another call nor replace the outcome of the call.
+        while (response == null && failure == null) {
+            attempt++;
             try {
-                McpSchema.CallToolResult response = gateway.call(tool.get(), args, key);
-                long latencyMs = (System.nanoTime() - start) / 1_000_000;
-                ToolResultEvent result = Boolean.TRUE.equals(response.isError())
-                        ? ToolResultEvent.of(call, Status.ERROR, null, text(response), latencyMs)
-                        : ToolResultEvent.of(call, Status.SUCCESS, structured(response), null, latencyMs);
-                ledger.record(call, result);
-                return audited(call, ToolPolicy.ALLOWED, result);
+                response = gateway.call(tool.get(), args, key);
             } catch (RuntimeException e) {
                 if (attempt < attempts && pause()) {
                     log.warn("MCP call {} for request {} got no answer (attempt {} of {}): {}; repeating it with the "
                             + "same idempotency key", call.tool(), call.requestId(), attempt, attempts, e.toString());
-                    continue;
+                } else {
+                    failure = e;
                 }
-                long latencyMs = (System.nanoTime() - start) / 1_000_000;
-                log.warn("MCP call {} failed for request {} after {} attempt(s)", call.tool(), call.requestId(),
-                        attempt, e);
-                String error = "the tool server could not be reached after " + attempt + " attempt(s) ("
-                        + e.getClass().getSimpleName() + ")"
-                        + (Boolean.TRUE.equals(readOnly(definition)) ? "" : "; the call may still have run");
-                ToolResultEvent result = ToolResultEvent.of(call, Status.ERROR, null, error, latencyMs);
-                if (!repeatable) {
-                    // The call may have run on the server, and running it again is not safe: replay this outcome.
-                    ledger.record(call, result);
-                }
-                return audited(call, ToolPolicy.ALLOWED, result);
             }
         }
+        long latencyMs = (System.nanoTime() - start) / 1_000_000;
+        if (response != null) {
+            ToolResultEvent result = Boolean.TRUE.equals(response.isError())
+                    ? ToolResultEvent.of(call, Status.ERROR, null, text(response), latencyMs)
+                    : ToolResultEvent.of(call, Status.SUCCESS, structured(response), null, latencyMs);
+            // Recorded before the audit: if sending the audit record fails, the listener fails and the redelivered
+            // call replays this result instead of running the tool again.
+            ledger.record(call, result);
+            return audited(call, ToolPolicy.ALLOWED, result);
+        }
+        log.warn("MCP call {} failed for request {} after {} attempt(s)", call.tool(), call.requestId(), attempt,
+                failure);
+        String error = "the tool server could not be reached after " + attempt + " attempt(s) ("
+                + failure.getClass().getSimpleName() + ")"
+                + (Boolean.TRUE.equals(readOnly(definition)) ? "" : "; the call may still have run");
+        ToolResultEvent result = ToolResultEvent.of(call, Status.ERROR, null, error, latencyMs);
+        if (!repeatable) {
+            // The call may have run on the server, and running it again is not safe: replay this outcome.
+            ledger.record(call, result);
+        }
+        return audited(call, ToolPolicy.ALLOWED, result);
     }
 
     /** Safe to call again after a call that got no answer. */
