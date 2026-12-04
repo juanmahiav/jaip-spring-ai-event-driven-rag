@@ -280,7 +280,7 @@ contain. [`eval/run-eval.sh`](eval/run-eval.sh) indexes the corpus with each emb
 per model), measures retrieval and, with `EVAL_ANSWERS=true`, generates answers with the same prompt template as
 `ai-service`.
 
-Retrieval on 2026-11-30 (full report: [`eval/reports/latest.md`](eval/reports/latest.md)):
+Retrieval on 2026-12-04 (full report: [`eval/reports/latest.md`](eval/reports/latest.md)):
 
 | Embedding model | Hit@1 | Hit@1 (Spanish) | MRR | Best similarity threshold (accuracy over all 34 questions) |
 |---|---|---|---|---|
@@ -294,14 +294,16 @@ Answers with `gpt-oss:20b`, before and after changing the default embedding mode
 
 | Configuration | Fact recall | Abstains when it should not | Abstains when it should |
 |---|---|---|---|
-| nomic-embed-text, threshold 0.5 (v0.2.0) | 0.77 | 17% | 100% |
-| qwen3-embedding:0.6b + query instruction, threshold 0.45 (v0.3.0) | 0.98 | 0% | 100% |
+| nomic-embed-text, threshold 0.5, prompt `answer-v1` (v0.2.0) | 0.77 | 17% | 100% |
+| qwen3-embedding:0.6b + query instruction, threshold 0.45, prompt `answer-v2` (v0.3.0) | 1.00 | 3% | 100% |
 
 The v0.2.0 configuration filtered out the relevant document for most Spanish questions, so the model answered that it
-did not know. The threshold was set to 0.45, below the calibrated 0.55, to favour recall. The only missed fact in the
-latest run is a correct answer written in 12-hour format ("6:00 pm" instead of "18"). With 34 questions these numbers
-are indicative, not statistically robust; fact recall and abstention are heuristics, not a substitute for human
-review.
+did not know. The threshold was set to 0.45, below the calibrated 0.55, to favour recall. The 3% is one correct
+Spanish answer ("…ya no está disponible para cancelación") that the abstention heuristic counts as an abstention. The
+evaluation offers the model no tools, while `ai-service` does: with tools attached, `gpt-oss:20b` answered English
+questions in Portuguese or Swedish under `answer-v1`, which only the end-to-end test showed. With 34 questions these
+numbers are indicative, not statistically robust; fact recall and abstention are heuristics, not a substitute for
+human review.
 
 ## Configuration
 

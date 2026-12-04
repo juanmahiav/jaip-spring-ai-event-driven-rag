@@ -68,7 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /api/chat` returns 202, validates the query length and returns 503 when Kafka is unavailable.
 - Prompts moved to `common` (`PromptTemplates`, versioned). Template `answer-v2` names the expected answer language
   explicitly: with tool definitions attached, `gpt-oss:20b` answered English questions in Portuguese or Swedish about
-  half the time under `answer-v1` ("answer in the language of the question").
+  half the time under `answer-v1` ("answer in the language of the question"). Re-evaluated with `answer-v2`: fact
+  recall 1.00, abstention on unanswerable questions 100%.
 - Documentation rewritten; `docs/guides/local_seup.md` renamed to `local-setup.md`.
 
 ### Fixed
