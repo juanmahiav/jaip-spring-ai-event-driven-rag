@@ -28,7 +28,9 @@ COPY --from=build /workspace/extracted/snapshot-dependencies/ ./
 COPY --from=build /workspace/extracted/application/ ./
 USER app
 EXPOSE 8081
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
+# The heap takes 60% of the container memory limit (mem_limit in docker/compose.yml); the rest is for metaspace,
+# threads and buffers, so the JVM reports OutOfMemoryError instead of being killed by the limit.
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60"
 HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=10 \
   CMD curl -fsS http://localhost:8081/actuator/health/readiness || exit 1
 ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]

@@ -106,6 +106,8 @@ sequenceDiagram
 ## Quickstart
 
 **Prerequisites:** Docker with about 6 GB of memory for containers, and [Ollama](https://ollama.com) on the host.
+Kafka and each Spring service have a memory limit (1 GB and 768 MB) and restart if they crash or are killed; the stack
+does not start again on its own when Docker restarts.
 
 1. Pull the models (the chat model needs about 14 GB of RAM; see [other options](#models)):
 

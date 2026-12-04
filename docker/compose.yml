@@ -5,6 +5,12 @@
 # OLLAMA_BASE_URL=http://ollama:11434 (see docker/.env.example).
 #
 # Every port is bound to 127.0.0.1: the stack is a local demo with no authentication.
+#
+# Long-running services restart when they crash or are killed (restart: on-failure), but not when Docker itself
+# restarts, so the stack does not come back on its own after a reboot. Kafka and the five Spring services have a memory
+# limit (mem_limit), so one JVM cannot starve the others or the Docker VM: without it each JVM sized its heap from the
+# whole VM. The services' heap is 60% of the limit (MaxRAMPercentage in their Dockerfiles); after start-up each one
+# uses about 40-140 MiB of heap and 70-110 MiB outside it.
 
 name: event-rag
 
@@ -14,7 +20,11 @@ services:
 
   kafka:
     image: apache/kafka:4.4.0
+    restart: on-failure
+    mem_limit: 1g
     environment:
+      # The image defaults to a 1 GiB heap; a single demo broker needs far less.
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: controller,broker
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
@@ -36,6 +46,7 @@ services:
 
   qdrant:
     image: qdrant/qdrant:v1.18.2
+    restart: on-failure
     ports:
       - "127.0.0.1:6333:6333"
       - "127.0.0.1:6334:6334"
@@ -50,6 +61,7 @@ services:
   ollama:
     profiles: ["ollama"]
     image: ollama/ollama:0.40.19
+    restart: on-failure
     ports:
       - "127.0.0.1:11434:11434"
     volumes:
@@ -62,6 +74,8 @@ services:
       context: ..
       dockerfile: mcp-server/Dockerfile
     image: event-rag/mcp-server:dev
+    restart: on-failure
+    mem_limit: 768m
     environment:
       # Optional settings: passed only when set (defaults live in application.yml).
       TRACING_SAMPLING_PROBABILITY:
@@ -80,6 +94,8 @@ services:
       context: ..
       dockerfile: vector-service/Dockerfile
     image: event-rag/vector-service:dev
+    restart: on-failure
+    mem_limit: 768m
     environment:
       # Optional settings: passed only when set (defaults live in application.yml).
       OLLAMA_READ_TIMEOUT:
@@ -103,6 +119,8 @@ services:
       context: ..
       dockerfile: tool-service/Dockerfile
     image: event-rag/tool-service:dev
+    restart: on-failure
+    mem_limit: 768m
     environment:
       # Optional settings: passed only when set (defaults live in application.yml).
       APP_TOOLS_ALLOWED:
@@ -124,6 +142,8 @@ services:
       context: ..
       dockerfile: ai-service/Dockerfile
     image: event-rag/ai-service:dev
+    restart: on-failure
+    mem_limit: 768m
     environment:
       # Optional settings: passed only when set (defaults live in application.yml).
       APP_TOOLS_ALLOWED:
@@ -159,6 +179,8 @@ services:
       context: ..
       dockerfile: edge-gateway/Dockerfile
     image: event-rag/edge-gateway:dev
+    restart: on-failure
+    mem_limit: 768m
     environment:
       # Optional settings: passed only when set (defaults live in application.yml).
       APP_CHAT_MAX_QUERY_LENGTH:
@@ -189,6 +211,7 @@ services:
 
   prometheus:
     image: prom/prometheus:v3.16.0
+    restart: on-failure
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --enable-feature=exemplar-storage
@@ -205,6 +228,7 @@ services:
   # No healthcheck: the image has no shell or HTTP client. It is ready when http://localhost:3200/ready answers "ready".
   tempo:
     image: grafana/tempo:2.10.0
+    restart: on-failure
     command: ["-config.file=/etc/tempo.yml"]
     volumes:
       - ./tempo.yml:/etc/tempo.yml:ro
@@ -214,6 +238,7 @@ services:
 
   grafana:
     image: grafana/grafana:13.3.2
+    restart: on-failure
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
