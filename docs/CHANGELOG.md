@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Model Context Protocol**: `mcp-server` is now a real MCP server (Spring AI MCP server starter, `@McpTool`,
   streamable HTTP at `/mcp`) with tool annotations. `tool-service` discovers tools with `tools/list` (one catalog per
   server) and executes them with `tools/call` using the Spring AI MCP client; `ai-service` builds the tool list
-  offered to the model from the MCP server instead of a hand-written prompt.
+  offered to the model from the MCP servers instead of a hand-written prompt (a server that is down only hides its
+  own tools). `tools/list` paging is bounded (`app.mcp.max-tool-pages`).
 - **Governance**: tool allowlist (`APP_TOOLS_ALLOWED`) enforced when offering tools to the model and again before
   execution; argument validation against the published JSON schema; rejection of undeclared arguments (also with a `null` value); structured
   audit record per tool call (`tool-audit` log and `ai.tool.audit.v1`) with trace id.
@@ -25,7 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of being replaced. `POST /api/chat` answers
   `504 UNCONFIRMED` when the broker did not acknowledge in time, so clients can retry with the same `requestId`, and
   `503 UNAVAILABLE` when the record was not published (also when no broker answered within 5 s). The gateway forwards
-  the final answer of a request once, even if ai-service published it twice after a late acknowledgement. A record
+  the final answer of a request once, even if ai-service published it twice after a late acknowledgement, and gives
+  it back (`200 ANSWERED`) to a client that retries after missing it. Every WebSocket message says its `kind`
+  (`PARTIAL`, `FINAL`, `REJECTED`); a rejection never completes the request accepted under that id. A record
   that keeps failing in ai-service is retried with a pause (4 attempts) and then answered explicitly instead of being
   skipped without an answer.
 - **Idempotent side effects**: tool-service sends an idempotency key (`<sessionId>/<requestId>/<tool>/<question
@@ -298,8 +301,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    1. Stop new questions but keep delivering answers. Block `POST /api/chat` in front of the v0.2.0 `edge-gateway`
       (a proxy or firewall rule; v0.2.0 has no switch for it) and keep `edge-gateway` running, so connected clients
       still receive the answers of questions it already accepted.
-   2. Wait until every stage is empty. Each stage feeds the next, so check them in this order and finish with one
-      check in which all four show a lag of 0:
+   2. Wait until every stage is empty. Each stage feeds the next, so check them in this order until one check shows
+      a lag of 0 in all four:
 
       | Consumer group | Topic | Empty means |
       |---|---|---|
@@ -312,7 +315,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
       docker compose -f docker/compose.yml exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups
       ```
 
-   3. Stop all v0.2.0 services, then continue with step 1. If draining is not possible, do a cold switch in a
+   3. Wait out the records still buffered in a producer. v0.2.0 does not wait for Kafka's acknowledgement: the
+      gateway answers `QUEUED`, and the tool-call and tool-result listeners return, while the record may still be in
+      the producer's buffer, so a lag of 0 does not prove that nothing more will arrive. A buffered record is appended
+      or dropped within `delivery.timeout.ms`, which v0.2.0 leaves at Kafka's default of 2 minutes. Keep every v0.2.0
+      service running, wait at least 2 minutes and check again: the stages are drained only when this second check
+      also shows a lag of 0 in all four and the same `LOG-END-OFFSET` for each topic as the first one. If an offset
+      moved, a buffered record arrived: wait for a lag of 0 again and repeat this step.
+   4. Stop all v0.2.0 services, then continue with step 1. If draining is not possible, do a cold switch in a
       maintenance window and tell users that questions sent just before it may not be answered.
 
 1. Start the whole stack with `docker compose -f docker/compose.yml up -d --build`; topics are created automatically.
@@ -321,9 +331,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 3. Spring AI property names changed: `spring.ai.ollama.chat.options.model` → `spring.ai.ollama.chat.model`,
    `spring.ai.ollama.embedding.options.model` → `spring.ai.ollama.embedding.model`.
 4. Clients calling `POST /mcp/tools/{tool}` must use an MCP client against `/mcp`.
-5. `POST /api/chat` returns 202 (was 200), 400 for invalid queries, 503 when Kafka rejected the request and 504
-   `UNCONFIRMED` when the acknowledgement did not arrive in time. Partial WebSocket messages now contain only the new
-   text.
+5. `POST /api/chat` returns 202 (was 200), 400 for invalid queries, 503 when Kafka rejected the request, 504
+   `UNCONFIRMED` when the acknowledgement did not arrive in time and 200 `ANSWERED` (with the answer) for a retry of a
+   request that was already answered. Partial WebSocket messages now contain only the new text, and every message has
+   a `kind` (`PARTIAL`, `FINAL` or `REJECTED`): classify by it, not by the `[partial]` prefix.
 
 ### From v0.1.0 to v0.2.0
 
