@@ -1,6 +1,8 @@
 package com.beanvisionary.gateway;
 
 import com.beanvisionary.common.ChatRequest;
+import com.beanvisionary.common.ChatResponse;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -32,7 +35,8 @@ import static com.beanvisionary.common.KafkaTopics.AI_REQUESTS;
  * {@code UNCONFIRMED} (504, it may still be delivered) rather than as a failure, so the client can retry with the same
  * {@code requestId}: ai-service ignores requests it already answered, tool-service runs a tool at most once per request
  * and {@code launchCampaign} honours a persistent idempotency key. The limits of that guarantee are described in
- * {@code docs/modules/edge-gateway.md}.
+ * {@code docs/modules/edge-gateway.md}. A retry of a request that was already answered gets that answer back
+ * ({@code 200 ANSWERED}), so a client that missed it on the WebSocket does not wait forever.
  * <p>
  * A missing {@code requestId} is generated and a missing {@code sessionId} is {@code default}. An id that is present
  * but malformed is rejected rather than replaced: a replaced requestId would make every retry a new request, and a
@@ -64,7 +68,14 @@ public class ChatIngestController {
                                 Map<String, Object> metadata) {
     }
 
-    public record IngestResponse(String requestId, String sessionId, String subscription, String status) {
+    /** {@code answer} is set only with status {@code ANSWERED}: the final answer the request already got. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record IngestResponse(String requestId, String sessionId, String subscription, String status,
+                                 ChatResponse answer) {
+
+        IngestResponse(String requestId, String sessionId, String subscription, String status) {
+            this(requestId, sessionId, subscription, status, null);
+        }
     }
 
     @PostMapping
@@ -94,6 +105,14 @@ public class ChatIngestController {
             logger.warn("Request id {} reused in session {} for a different question", requestId, sessionId);
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(new IngestResponse(requestId, sessionId, subscription, "REJECTED_REQUEST_ID_REUSED"));
+        }
+
+        Optional<ChatResponse> answered = requests.finalAnswer(sessionId, requestId);
+        if (answered.isPresent()) {
+            // A retry of a request that was already answered, e.g. by a client that was disconnected when the answer
+            // was forwarded: ai-service would ignore it, so the answer is given back instead of publishing again.
+            logger.info("Request {} in session {} was already answered; returning its answer", requestId, sessionId);
+            return ResponseEntity.ok(new IngestResponse(requestId, sessionId, subscription, "ANSWERED", answered.get()));
         }
 
         ChatRequest event = new ChatRequest(requestId, body.userId(), sessionId, query,

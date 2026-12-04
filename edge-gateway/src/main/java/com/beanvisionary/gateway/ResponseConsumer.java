@@ -53,7 +53,7 @@ public class ResponseConsumer {
         }
         ws.convertAndSend("/topic/replies." + sessionId, resp);
         if (kind == ChatResponse.Kind.FINAL && resp.requestId() != null) {
-            requests.markAnswered(sessionId, resp.requestId());
+            requests.markAnswered(sessionId, resp.requestId(), resp);
         }
     }
 }

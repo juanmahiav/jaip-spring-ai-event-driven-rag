@@ -46,8 +46,10 @@
 
 <script>
 let stompClient = null;
+let connected = false;
 let sessionId = null;   // fixed at connect time: replies are delivered to the session topic subscribed then
-const requests = new Map();   // requestId -> { question, card, textEl, statusEl, retryBtn, text, done }
+// requestId -> { question, sessionId, userId, card, textEl, statusEl, retryBtn, text, done }
+const requests = new Map();
 
 function log(line) {
   const c = document.getElementById('log');
@@ -65,6 +67,7 @@ function newRequestId() {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** A card keeps the session and user it was sent with, so a retry is the same request even after reconnecting. */
 function createCard(requestId, question) {
   const card = document.createElement('div');
   card.className = 'card';
@@ -84,7 +87,8 @@ function createCard(requestId, question) {
   retryBtn.addEventListener('click', () => post(requestId));
   card.append(q, textEl, statusEl, retryBtn, metaEl);
   document.getElementById('answers').appendChild(card);
-  const entry = { question, card, textEl, statusEl, metaEl, retryBtn, text: '', done: false };
+  const userId = document.getElementById('userId').value.trim() || 'user-1';
+  const entry = { question, sessionId, userId, card, textEl, statusEl, metaEl, retryBtn, text: '', done: false };
   requests.set(requestId, entry);
   return entry;
 }
@@ -93,6 +97,18 @@ function setStatus(entry, text, failed, retry) {
   entry.statusEl.textContent = text;
   entry.card.classList.toggle('failed', !!failed);
   entry.retryBtn.hidden = !retry;
+  updateRetry(entry);
+}
+
+/** A retry is possible only while subscribed to the card's session, where its answer will be delivered. */
+function updateRetry(entry) {
+  const here = connected && sessionId === entry.sessionId;
+  entry.retryBtn.disabled = !here;
+  entry.retryBtn.title = here ? '' : 'Connect to session ' + entry.sessionId + ' to retry';
+}
+
+function updateAllRetries() {
+  requests.forEach(updateRetry);
 }
 
 const PARTIAL_PREFIX = '[partial]';
@@ -160,27 +176,37 @@ function connect() {
         log('Unreadable reply: ' + m.body);
       }
     });
+    connected = true;
     document.getElementById('sendBtn').disabled = false;
+    updateAllRetries();
   }, err => {
     log('Connection error: ' + err);
     stompClient = null;
+    connected = false;
     document.getElementById('sessionId').readOnly = false;
+    document.getElementById('sendBtn').disabled = true;
+    updateAllRetries();
   });
 }
 
-/** Publishes the question of a card; a retry sends the same requestId and question again. */
+/**
+ * Publishes the question of a card; a retry sends the same requestId, question, session and user again. A request
+ * that was already answered (e.g. while this page was disconnected) gets its answer back in the response.
+ */
 function post(requestId) {
   const entry = requests.get(requestId);
-  const userId = document.getElementById('userId').value.trim() || 'user-1';
+  if (!connected || sessionId !== entry.sessionId) return log('Connect to session ' + entry.sessionId + ' to retry');
   setStatus(entry, 'sending…', false, false);
   fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ requestId, userId, sessionId, query: entry.question })
+    body: JSON.stringify({ requestId, userId: entry.userId, sessionId: entry.sessionId, query: entry.question })
   }).then(async r => {
     const body = await r.json().catch(() => ({}));
     if (entry.done) return;
-    if (r.ok) {
+    if (body.status === 'ANSWERED' && body.answer) {
+      onReply(body.answer);
+    } else if (r.ok) {
       setStatus(entry, entry.text ? 'streaming…' : 'queued, waiting for the answer…', false, false);
     } else if (body.status === 'UNCONFIRMED') {
       setStatus(entry, 'Not confirmed by the broker yet (HTTP 504): the answer may still arrive. '

@@ -1,6 +1,7 @@
 package com.beanvisionary.gateway;
 
 import com.beanvisionary.common.ChatRequest;
+import com.beanvisionary.common.ChatResponse;
 import com.beanvisionary.common.KafkaTopics;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -9,8 +10,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,8 +30,8 @@ class ChatIngestControllerTest {
 
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);
-    private final ChatIngestController controller = new ChatIngestController(kafka, new RequestTracker(Duration.ofHours(1)), 50,
-            Duration.ofSeconds(1));
+    private final RequestTracker requests = new RequestTracker(Duration.ofHours(1));
+    private final ChatIngestController controller = new ChatIngestController(kafka, requests, 50, Duration.ofSeconds(1));
 
     @Test
     void validRequestsArePublishedAndAccepted() {
@@ -61,6 +64,54 @@ class ChatIngestControllerTest {
         assertThat(reused.getBody().status()).isEqualTo("REJECTED_REQUEST_ID_REUSED");
         assertThat(otherSession.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         verify(kafka, times(3)).send(eq(KafkaTopics.AI_REQUESTS), eq("req-7"), any());
+    }
+
+    @Test
+    void aRetryOfAnAnsweredRequestGetsTheAnswerBackInsteadOfWaiting() {
+        // The client was disconnected when the final answer was forwarded; ai-service would ignore the retry.
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+        controller.ingest(new ChatIngestController.IngestRequest("req-8", null, "session-1", "Refund policy?", null));
+        ChatResponse answer = ChatResponse.finalAnswer("req-8", null, "session-1", "Refunds within 30 days.", List.of(),
+                List.of("doc:refund-policy"));
+        requests.markAnswered("session-1", "req-8", answer);
+
+        ResponseEntity<ChatIngestController.IngestResponse> retry = controller.ingest(
+                new ChatIngestController.IngestRequest("req-8", null, "session-1", "Refund policy?", null));
+        ResponseEntity<ChatIngestController.IngestResponse> reused = controller.ingest(
+                new ChatIngestController.IngestRequest("req-8", null, "session-1", "Shipping costs?", null));
+
+        assertThat(retry.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(retry.getBody().status()).isEqualTo("ANSWERED");
+        assertThat(retry.getBody().answer()).isEqualTo(answer);
+        assertThat(reused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        verify(kafka, times(1)).send(eq(KafkaTopics.AI_REQUESTS), eq("req-8"), any());
+    }
+
+    @Test
+    void onlyAnAnsweredResponseCarriesAnAnswer() {
+        JsonMapper json = JsonMapper.builder().build();
+
+        assertThat(json.writeValueAsString(new ChatIngestController.IngestResponse("r", "s", "/topic/replies.s", "QUEUED")))
+                .doesNotContain("answer");
+        assertThat(json.writeValueAsString(new ChatIngestController.IngestResponse("r", "s", "/topic/replies.s",
+                "ANSWERED", ChatResponse.finalAnswer("r", null, "s", "ok", List.of(), List.of()))))
+                .contains("\"answer\":{").contains("\"kind\":\"FINAL\"");
+    }
+
+    @Test
+    void anAnswerSeenWithoutItsQuestionIsNotGivenBack() {
+        // After a gateway restart the answer arrives for a claim the gateway forgot: it cannot tell which question
+        // it answers, so a retry is published again rather than answered with it.
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+        requests.markAnswered("session-1", "req-9", ChatResponse.finalAnswer("req-9", null, "session-1",
+                "Campaign cmp_42 is scheduled.", List.of(), List.of()));
+
+        ResponseEntity<ChatIngestController.IngestResponse> retry = controller.ingest(
+                new ChatIngestController.IngestRequest("req-9", null, "session-1", "Refund policy?", null));
+
+        assertThat(retry.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(retry.getBody().answer()).isNull();
+        assertThat(requests.answered("session-1", "req-9")).isTrue();
     }
 
     @Test

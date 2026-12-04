@@ -14,13 +14,16 @@ the browser over STOMP/WebSocket. It also serves the demo UI at `/`.
 | Status | Body `status` | When |
 |---|---|---|
 | 202 | `QUEUED` | published on `ai.requests.v1` |
+| 200 | `ANSWERED` | a retry of a request that was already answered: `answer` holds its final `ChatResponse`, nothing is published |
 | 400 | `REJECTED_EMPTY_QUERY` / `REJECTED_QUERY_TOO_LONG` | empty query or longer than `APP_CHAT_MAX_QUERY_LENGTH` (2000) |
 | 400 | `REJECTED_INVALID_SESSION_ID` / `REJECTED_INVALID_REQUEST_ID` | an id is present but does not match `[a-zA-Z0-9_-]{1,64}` |
 | 409 | `REJECTED_REQUEST_ID_REUSED` | the `requestId` was already used in this session for a different question |
 | 503 | `UNAVAILABLE` | not published: Kafka rejected the record, or no broker answered within 5 s (`max.block.ms`) |
 | 504 | `UNCONFIRMED` | no acknowledgement within 5 s, or the wait was interrupted (shutdown); the request may still be processed |
 
-After a `504`, retry with the same `requestId` and the same question. What protects a retry (or a Kafka redelivery):
+After a `504`, retry with the same `requestId`, session and question. If the request was answered in the meantime (for
+example while the client was disconnected from the WebSocket), the retry gets the answer back with `200 ANSWERED`
+instead of waiting for a reply that will not come. What protects a retry (or a Kafka redelivery):
 
 - ai-service ignores a request it already answered (`ProcessedRequests`, 1 h);
 - tool-service replays a tool it already ran for the request instead of calling it again (`ExecutionLedger`, 24 h);
@@ -36,8 +39,11 @@ restart a retried request is processed again (the gateway still forwards one fin
 campaign is scheduled); after a tool-service restart a read-only tool may run again.
 
 Request ids are scoped by session: the same `requestId` sent from two sessions is two requests. Within a session the
-gateway remembers which question each id was used for (`RequestTracker`, `app.dedup.ttl`, 1 h after its last use): a
-retry of the same question is published again, while the same id with a different question gets `409`.
+gateway remembers which question each id was used for and its final answer once forwarded (`RequestTracker`,
+`app.dedup.ttl`, 1 h after its last use): a retry of the same question is published again, or answered with the stored
+answer if there is one, while the same id with a different question gets `409`. An answer that arrives after a gateway
+restart, for a request claimed before it, is not stored (the gateway cannot tell which question it answers): it is
+still forwarded once, but a later retry is published again.
 
 The response includes `subscription`, the WebSocket topic `/topic/replies.{sessionId}`. Session and request ids must
 match `[a-zA-Z0-9_-]{1,64}`. A missing `requestId` is generated and a missing `sessionId` is `default`; an id that is
@@ -53,7 +59,9 @@ says the `requestId` is already bound to another question. Consumers classify by
 may start with `[partial]`; a message without `kind` (older services) is classified by the prefix. Every message carries
 its `requestId`, so a client with several questions in flight routes each reply to its question. The bundled UI creates
 a `requestId` per question (`crypto.randomUUID`, or random bytes outside a secure context), shows one answer card per
-request and offers a retry with the same id after a `504` or `503`.
+request and offers a retry after a `504` or `503`. The card keeps the session and user it was sent with, and its Retry
+button is enabled only while the page is subscribed to that session, so a retry is always the same request and its
+answer is delivered where the card listens.
 
 ai-service publishes at least once: if a broker acknowledgement arrives after it stopped waiting, the input is
 redelivered and the final answer is published again. The gateway forwards the final answer of a request (session and

@@ -163,7 +163,8 @@ curl -s -X POST localhost:8083/api/chat -H 'Content-Type: application/json' -d '
 ```
 
 A client that sends its own `requestId` (unique per question within its session) can retry it after a `504` without
-a second answer or campaign; the UI does this. Each request is answered on its own: there is no conversation memory,
+a second answer or campaign; the UI does this. A retry of a request that was answered meanwhile gets the answer back
+(`200 ANSWERED`). Each request is answered on its own: there is no conversation memory,
 so a follow-up must repeat the details (*"the same with 50000 dollars"* does not know which campaign it refers to).
 
 Answers can arrive in another order than the questions were sent. ai-service takes one request at a time
