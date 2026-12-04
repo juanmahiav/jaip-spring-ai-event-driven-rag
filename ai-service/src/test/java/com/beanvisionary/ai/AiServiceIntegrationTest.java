@@ -38,6 +38,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -52,7 +54,9 @@ import static org.mockito.Mockito.when;
         "spring.ai.vectorstore.qdrant.initialize-schema=true",
         "spring.ai.vectorstore.qdrant.collection-name=it_docs",
         "app.rag.similarity-threshold=0.1",
-        "app.rag.query-prefix="
+        "app.rag.query-prefix=",
+        "app.kafka.retry.initial-backoff=100ms",
+        "app.kafka.retry.max-backoff=200ms"
 })
 class AiServiceIntegrationTest {
 
@@ -253,6 +257,24 @@ class AiServiceIntegrationTest {
             assertThat(finals).hasSize(1);
         }
         assertThat(model.prompts()).hasSize(1);
+    }
+
+    @Test
+    void aRequestThatKeepsFailingIsRetriedAndThenGetsAFinalFailureAnswer() {
+        when(toolDefinitions.definitions()).thenThrow(new IllegalStateException("unexpected failure"));
+        String requestId = send("What is the refund policy?");
+
+        try (TopicProbe responses = new TopicProbe(kafka.getBootstrapServers(), KafkaTopics.AI_RESPONSES)) {
+            ChatResponse answer = responses.await(ChatResponse.class, r -> r.requestId().equals(requestId), Duration.ofSeconds(30));
+            assertThat(answer.answer()).contains("could not be answered because of an internal error");
+            // Final like any other answer: a retry of the same request is ignored.
+            send(requestId, "What is the refund policy?");
+            List<ChatResponse> finals = responses.all(ChatResponse.class, r -> r.requestId().equals(requestId)
+                    && !r.answer().startsWith(ChatResponse.PARTIAL_PREFIX), Duration.ofSeconds(5));
+            assertThat(finals).hasSize(1);
+        }
+        verify(toolDefinitions, times(4)).definitions();
+        assertThat(model.prompts()).isEmpty();
     }
 
     private String send(String query) {

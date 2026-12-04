@@ -48,6 +48,17 @@ public class ToolAnswerComposer {
         };
     }
 
+    /**
+     * The answer without the second model pass, for when the normal path failed: sanctions and failed calls use their
+     * templates as usual, and other successful results are shown as data.
+     */
+    public String composeWithoutModel(ToolResultEvent result) {
+        if (result.status() == ToolResultEvent.Status.SUCCESS && !SANCTIONS_TOOL.equals(result.tool())) {
+            return asData(result);
+        }
+        return compose(result);
+    }
+
     static final String SANCTIONS_NOT_COMPLETED = "**SANCTIONS CHECK NOT COMPLETED** for '%s': %s. "
             + "Do not proceed with the transaction until the screening succeeds or the compliance team reviews it.";
 
@@ -88,6 +99,10 @@ public class ToolAnswerComposer {
         } catch (RuntimeException e) {
             log.warn("Could not summarise tool result for request {}: {}", result.requestId(), e.toString());
         }
-        return "Result of %s: %s".formatted(result.tool(), resultJson);
+        return asData(result);
+    }
+
+    private String asData(ToolResultEvent result) {
+        return "Result of %s: %s".formatted(result.tool(), jsonMapper.writeValueAsString(result.result()));
     }
 }

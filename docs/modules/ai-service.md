@@ -38,6 +38,11 @@ tools itself.
    not ignored silently: it is answered with an explicit rejection (the gateway normally rejects it first with `409`).
    An acknowledgement that arrives after `app.kafka.publish-timeout` makes the record look failed, so the answer can
    be published twice; the gateway forwards only the first final answer of a request.
+9. A record whose listener keeps failing is tried four times in all (`app.kafka.retry.*`), with a pause of 2, 4 and
+   8 s between attempts; a chat request runs the model again on each attempt. Then `FailedRecordAnswerer` publishes a
+   final answer instead of skipping the record silently: an apology for a chat request (it may already have proposed
+   a tool call, so it asks to check before repeating an action), or the tool result rendered without the model.
+   When Kafka itself is failing that publication fails too, and the record is only logged.
 
 ## Configuration
 
@@ -49,6 +54,7 @@ tools itself.
 | `app.rag.top-k` / `similarity-threshold` / `query-prefix` | `4` / `0.45` / Qwen3 instruction |
 | `app.tools.allowed` | `checkSanctionsList,lookupOrder,launchCampaign` |
 | `app.chat.timeout` / `partial-chunk-chars` | `5m` / `64` |
+| `app.kafka.retry.attempts` / `initial-backoff` / `max-backoff` | `4` / `2s` / `10s` |
 | `spring.kafka.consumer.max-poll-records` / `max-poll-interval` | `1` / `15m` |
 | `spring.kafka.consumer.properties.connections.max.idle.ms` | `960000` (above the poll interval) |
 | `spring.http.clients.read-timeout` | `${OLLAMA_READ_TIMEOUT:5m}` |
@@ -56,8 +62,8 @@ tools itself.
 Kafka takes a partition away from a consumer that does not poll again within `max-poll-interval`, and delivers the
 records of that poll again, also those that were completed. Each poll therefore returns one record, and
 `KafkaPollBudget` fails startup unless the slowest request fits the interval: the embedding call and the MCP discovery,
-the model stream (`app.chat.timeout`) and the publication, each bounded by its timeout (11 min 30 s with the defaults).
-A longer `OLLAMA_READ_TIMEOUT` or chat timeout needs a longer interval. The Qdrant search has no timeout of its own.
+the model stream (`app.chat.timeout`) and the publication, each bounded by its timeout, plus the retry pause or the
+failure answer that may follow in the same poll (11 min 50 s with the defaults). A longer `OLLAMA_READ_TIMEOUT` or chat timeout needs a longer interval. The Qdrant search has no timeout of its own.
 
 ## Metrics
 

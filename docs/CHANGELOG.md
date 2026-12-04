@@ -24,7 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of being replaced. `POST /api/chat` answers
   `504 UNCONFIRMED` when the broker did not acknowledge in time, so clients can retry with the same `requestId`, and
   `503 UNAVAILABLE` when the record was not published (also when no broker answered within 5 s). The gateway forwards
-  the final answer of a request once, even if ai-service published it twice after a late acknowledgement.
+  the final answer of a request once, even if ai-service published it twice after a late acknowledgement. A record
+  that keeps failing in ai-service is retried with a pause (4 attempts) and then answered explicitly instead of being
+  skipped without an answer.
 - **Idempotent side effects**: tool-service sends an idempotency key (`<sessionId>/<requestId>/<tool>/<question
   hash>`) in the MCP request `_meta`; `launchCampaign` records campaigns by key in a file on the `mcp_data` volume, so
   a redelivered call after a restart returns the same campaign (`replayed: true`) instead of scheduling another. A key

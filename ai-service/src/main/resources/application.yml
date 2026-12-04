@@ -90,6 +90,12 @@ app:
     # Final answers and tool calls wait this long for the broker acknowledgement before the listener fails and the
     # input record is redelivered.
     publish-timeout: 10s
+    retry:
+      # A failing record is tried this many times in all, pausing 2 s, 4 s, 8 s... (at most max-backoff) between
+      # attempts; then it gets a final failure answer instead of being skipped without one.
+      attempts: 4
+      initial-backoff: 2s
+      max-backoff: 10s
   dedup:
     # How long processed requestIds are remembered (duplicate requests and redelivered tool results are ignored).
     ttl: 1h

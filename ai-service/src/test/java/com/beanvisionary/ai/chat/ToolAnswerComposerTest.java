@@ -73,4 +73,15 @@ class ToolAnswerComposerTest {
                 .contains("failed: timeout");
         verifyNoInteractions(chatClient);
     }
+
+    @Test
+    void withoutTheModelOtherResultsAreShownAsDataAndSanctionsKeepTheirTemplate() {
+        assertThat(composer.composeWithoutModel(result("lookupOrder", Status.SUCCESS,
+                Map.of("orderId", "A1234", "found", true), null)))
+                .startsWith("Result of lookupOrder: ").contains("\"orderId\":\"A1234\"");
+        assertThat(composer.composeWithoutModel(result("checkSanctionsList", Status.SUCCESS,
+                Map.of("name", "John Danger", "match", true, "score", 1.0, "rule", "exact"), null)))
+                .startsWith("**SANCTIONS MATCH FOUND** for 'John Danger'");
+        verifyNoInteractions(chatClient);
+    }
 }

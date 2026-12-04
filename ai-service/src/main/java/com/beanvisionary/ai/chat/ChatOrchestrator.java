@@ -88,7 +88,7 @@ public class ChatOrchestrator {
      * with a different question is answered with an explicit rejection instead of being ignored.
      */
     void handle(ChatRequest request) {
-        String key = "request:" + RequestKeys.scope(request.sessionId(), request.requestId());
+        String key = key(request);
         String fingerprint = RequestKeys.fingerprint(request.query());
         Optional<String> previous = processed.fingerprint(key);
         if (previous.isPresent()) {
@@ -150,6 +150,11 @@ public class ChatOrchestrator {
         processed.markDone(key, fingerprint);
         count("tool_call");
         log.info("Request {} -> tool call {}", request.requestId(), call.name());
+    }
+
+    /** {@code request:<sessionId>/<requestId>}; the question fingerprint is stored with it. */
+    static String key(ChatRequest request) {
+        return "request:" + RequestKeys.scope(request.sessionId(), request.requestId());
     }
 
     private static void inScope(Observation observation, Runnable action) {
