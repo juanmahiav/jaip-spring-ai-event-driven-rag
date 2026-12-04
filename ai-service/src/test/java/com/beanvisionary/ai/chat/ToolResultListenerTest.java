@@ -61,6 +61,20 @@ class ToolResultListenerTest {
     }
 
     @Test
+    void aRequestIdReusedForAnotherQuestionGetsItsOwnAnswer() {
+        when(composer.compose(any())).thenReturn("Order A1234 has shipped.", "Order B5678 is pending.");
+        ToolResultEvent laterQuestion = new ToolResultEvent("r-1", "u-1", "s-1", "another question", "lookupOrder",
+                Map.of("orderId", "B5678"), ToolResultEvent.Status.SUCCESS, Map.of("found", true), null, 5, List.of(),
+                Instant.now());
+
+        listener.onToolResult(result);
+        listener.onToolResult(laterQuestion);
+
+        verify(publisher).answer(eq("r-1"), eq("u-1"), eq("s-1"), eq("Order A1234 has shipped."), anyList(), anyList());
+        verify(publisher).answer(eq("r-1"), eq("u-1"), eq("s-1"), eq("Order B5678 is pending."), anyList(), anyList());
+    }
+
+    @Test
     void resultsWithoutRequestIdAreIgnored() {
         doNothing().when(publisher).answer(anyString(), anyString(), anyString(), anyString(), anyList(), anyList());
         listener.onToolResult(new ToolResultEvent(null, null, null, null, "lookupOrder", Map.of(),

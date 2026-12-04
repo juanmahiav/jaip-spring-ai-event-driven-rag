@@ -17,7 +17,9 @@ import static com.beanvisionary.common.KafkaTopics.AI_TOOL_RESULTS;
  * <p>
  * All the context needed (user, session, question, sources) travels in the event. A result is marked as handled only
  * after Kafka acknowledged the final answer: if publishing fails the listener throws, the record is redelivered and
- * the answer is published again, while a redelivery after success is ignored.
+ * the answer is published again, while a redelivery after success is ignored. The question is part of the key, as in
+ * the request deduplication: a requestId reused later for another question is another request, and its result must
+ * not be ignored as a duplicate of the first one.
  */
 @Service
 public class ToolResultListener {
@@ -40,7 +42,7 @@ public class ToolResultListener {
             log.warn("Ignoring tool result without requestId");
             return;
         }
-        String key = "result:" + RequestKeys.scope(result.sessionId(), result.requestId());
+        String key = key(result);
         if (processed.isDone(key)) {
             log.info("Ignoring duplicate tool result for request {}", result.requestId());
             return;
@@ -50,5 +52,11 @@ public class ToolResultListener {
                 List.of(new ToolCall(result.tool(), result.args())), result.sources());
         processed.markDone(key);
         log.info("Request {} answered from tool {} ({})", result.requestId(), result.tool(), result.status());
+    }
+
+    /** {@code result:<sessionId>/<requestId>/<question fingerprint>}. */
+    static String key(ToolResultEvent result) {
+        return "result:" + RequestKeys.scope(result.sessionId(), result.requestId()) + "/"
+                + RequestKeys.fingerprint(result.query());
     }
 }

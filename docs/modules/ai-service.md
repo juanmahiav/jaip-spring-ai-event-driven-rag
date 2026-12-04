@@ -29,8 +29,9 @@ tools itself.
    reported as inconclusive and a failed check as not completed.
 8. Final answers and tool calls wait for the Kafka acknowledgement (`app.kafka.publish-timeout`); if it does not
    arrive the listener fails and the record is redelivered. Requests and tool results are marked as processed
-   (`ProcessedRequests`, one hour) only after that acknowledgement, so redeliveries and client retries with the same
-   session and `requestId` are ignored once answered, and failed publications are retried. A model failure is answered
+   (`ProcessedRequests`, one hour, keyed by session, `requestId` and question) only after that acknowledgement, so
+   redeliveries and client retries with the same session, `requestId` and question are ignored once answered, and
+   failed publications are retried. A model failure is answered
    with an apology (`outcome=model_error`), which is final like any other answer: the user asks again with a new
    `requestId` (the UI does this for every question). The same `requestId` in another
    session is another request. A processed `requestId` sent again in the same session with a different question is
