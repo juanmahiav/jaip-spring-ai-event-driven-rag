@@ -19,7 +19,7 @@ deterministic hashing model.
 | mcp-server | `McpProtocolTest` | MCP Java SDK client against the running server: `initialize`, `tools/list` (schemas and annotations), `tools/call`, idempotency key in `_meta`, tool errors |
 | mcp-server | `BusinessToolsTest`, `SanctionsScreeningTest` | unit: one campaign per idempotency key, also with a new store instance (restart) |
 | vector-service | `VectorServiceIntegrationTest` | Testcontainers Qdrant: idempotent upsert by source id, search returns source ids |
-| edge-gateway | `ChatIngestControllerTest`, `ResponseConsumerTest`, `CorsTest` | validation, session sanitising, retry vs reused request id (`409`), unconfirmed vs failed sends (also failing before the send), final answer forwarded once per request, CORS preflight (MockMvc) |
+| edge-gateway | `ChatIngestControllerTest`, `ResponseConsumerTest`, `CorsTest` | validation, malformed session and request ids rejected (`400`), retry vs reused request id (`409`), unconfirmed vs failed sends (also failing before the send), final answer forwarded once per request, CORS preflight (MockMvc) |
 | common | `ToolCallEventTest` | unit: null argument values |
 | rag-eval | `MetricsTest`, `ReportRendererTest` | unit: retrieval and answer metrics, dataset integrity, re-rendering (output path, recorded environment) |
 

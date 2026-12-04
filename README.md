@@ -267,7 +267,7 @@ Compose keeps no Grafana volume: a changed password survives `stop` and `start`,
 | Answers cite the retrieved documents | `ChatResponse.citations` |
 | Prompts versioned with the code and shared with the evaluation | `common` – `PromptTemplates` |
 | Typed Kafka events with explicit type mappings; only `com.beanvisionary.common` is trusted | all Kafka consumers |
-| Query length limit, sanitised session ids, explicit WebSocket origins | `edge-gateway` |
+| Query length limit, malformed session and request ids rejected (`400`) instead of rewritten, explicit WebSocket origins | `edge-gateway` |
 
 The audit trail contains tool arguments and results, which may include personal data. In a real deployment it should
 be masked or access-controlled.
