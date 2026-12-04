@@ -23,7 +23,9 @@ import java.util.stream.Collectors;
  * own tools, and the model is offered those of the servers that answered. Least privilege at prompt level: only tools
  * in {@code app.tools.allowed} are offered; tool-service checks the same allowlist again before executing, so a
  * hallucinated name is rejected and audited. If two servers publish the same name, the first configured one wins, as
- * in tool-service. The MCP clients are used for discovery only; the returned callbacks cannot execute tools.
+ * in tool-service. At most {@code app.mcp.max-tool-pages} pages are read per server, so a server that keeps returning
+ * a cursor cannot hold the Kafka listener beyond its poll budget; tools on later pages are not offered (and logged).
+ * The MCP clients are used for discovery only; the returned callbacks cannot execute tools.
  */
 @Component
 public class McpToolDefinitions {
@@ -32,9 +34,15 @@ public class McpToolDefinitions {
 
     private final List<McpSyncClient> clients;
     private final Set<String> allowed;
+    private final int maxToolPages;
 
-    public McpToolDefinitions(List<McpSyncClient> clients, @Value("${app.tools.allowed}") List<String> allowed) {
+    public McpToolDefinitions(List<McpSyncClient> clients, @Value("${app.tools.allowed}") List<String> allowed,
+                              @Value("${app.mcp.max-tool-pages:3}") int maxToolPages) {
+        if (maxToolPages < 1) {
+            throw new IllegalArgumentException("app.mcp.max-tool-pages must be at least 1");
+        }
         this.clients = clients;
+        this.maxToolPages = maxToolPages;
         // Blank entries are ignored, so an empty allowlist offers no tools to the model.
         this.allowed = allowed.stream().map(String::trim).filter(n -> !n.isEmpty())
                 .collect(Collectors.toUnmodifiableSet());
@@ -64,17 +72,22 @@ public class McpToolDefinitions {
         return List.copyOf(offered.values());
     }
 
-    private static List<McpSchema.Tool> listTools(McpSyncClient client) {
+    private List<McpSchema.Tool> listTools(McpSyncClient client) {
         if (!client.isInitialized()) {
             client.initialize();
         }
         List<McpSchema.Tool> tools = new ArrayList<>();
         String cursor = null;
+        int pages = 0;
         do {
             McpSchema.ListToolsResult page = client.listTools(cursor);
             tools.addAll(page.tools());
             cursor = page.nextCursor();
-        } while (cursor != null);
+        } while (cursor != null && ++pages < maxToolPages);
+        if (cursor != null) {
+            log.warn("MCP server {} publishes more than {} page(s) of tools (app.mcp.max-tool-pages); the tools on "
+                    + "later pages are not offered", client.getClientInfo(), maxToolPages);
+        }
         return tools;
     }
 }

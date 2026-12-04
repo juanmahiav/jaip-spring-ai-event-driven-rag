@@ -55,6 +55,7 @@ tools itself.
 | `spring.ai.vectorstore.qdrant.collection-name` | `${QDRANT_COLLECTION:rag_docs_qwen3}` (schema owned by vector-service) |
 | `app.rag.top-k` / `similarity-threshold` / `query-prefix` | `4` / `0.45` / Qwen3 instruction |
 | `app.tools.allowed` | `checkSanctionsList,lookupOrder,launchCampaign` |
+| `spring.ai.mcp.client.request-timeout` / `app.mcp.max-tool-pages` | `30s` / `3` (`tools/list` pages per server) |
 | `app.chat.timeout` / `partial-chunk-chars` | `5m` / `64` |
 | `app.kafka.retry.attempts` / `initial-backoff` / `max-backoff` | `4` / `2s` / `10s` |
 | `spring.kafka.consumer.max-poll-records` / `max-poll-interval` | `1` / `15m` |
@@ -63,11 +64,12 @@ tools itself.
 
 Kafka takes a partition away from a consumer that does not poll again within `max-poll-interval`, and delivers the
 records of that poll again, also those that were completed. Each poll therefore returns one record, and
-`KafkaPollBudget` fails startup unless the slowest request fits the interval: the embedding call and the MCP discovery,
-the model stream (`app.chat.timeout`) and the publication, each bounded by its timeout, plus the retry pause or the
-failure answer that may follow in the same poll (11 min 50 s with the defaults). A longer `OLLAMA_READ_TIMEOUT` or chat
-timeout needs a longer interval. The Qdrant search has no timeout of its own. The check reads the settings the Kafka
-clients are built with, so an override under `spring.kafka.properties` or `spring.kafka.consumer.properties` /
+`KafkaPollBudget` fails startup unless the slowest request fits the interval: the embedding call, the MCP discovery
+(`initialize` and up to `app.mcp.max-tool-pages` pages of `tools/list` for every server; later pages are ignored), the
+model stream (`app.chat.timeout`) and the publication, each bounded by its timeout, plus the retry pause or the failure
+answer that may follow in the same poll (12 min 50 s with the defaults). A longer `OLLAMA_READ_TIMEOUT` or chat timeout,
+or more MCP servers, needs a longer interval. The Qdrant search has no timeout of its own. The check reads the settings
+the Kafka clients are built with, so an override under `spring.kafka.properties` or `spring.kafka.consumer.properties` /
 `producer.properties` (e.g. `max.poll.interval.ms`, `max.block.ms`) counts.
 
 ## Metrics

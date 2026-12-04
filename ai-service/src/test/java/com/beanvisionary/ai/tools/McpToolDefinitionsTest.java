@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,7 +30,7 @@ class McpToolDefinitionsTest {
         McpSyncClient down = mock(McpSyncClient.class);
         when(down.initialize()).thenThrow(new IllegalStateException("connection refused"));
 
-        McpToolDefinitions definitions = new McpToolDefinitions(List.of(down, healthy), ALLOWED);
+        McpToolDefinitions definitions = new McpToolDefinitions(List.of(down, healthy), ALLOWED, 3);
 
         assertThat(names(definitions.definitions())).containsExactly("lookupOrder");
     }
@@ -39,7 +40,7 @@ class McpToolDefinitionsTest {
         McpSyncClient down = mock(McpSyncClient.class);
         when(down.listTools(any())).thenThrow(new IllegalStateException("timeout"));
 
-        assertThat(new McpToolDefinitions(List.of(down), ALLOWED).definitions()).isEmpty();
+        assertThat(new McpToolDefinitions(List.of(down), ALLOWED, 3).definitions()).isEmpty();
     }
 
     @Test
@@ -47,7 +48,7 @@ class McpToolDefinitionsTest {
         McpSyncClient first = server(page(null, "first", "lookupOrder", "deleteEverything"));
         McpSyncClient second = server(page(null, "second", "lookupOrder", "checkSanctionsList"));
 
-        List<ToolCallback> offered = new McpToolDefinitions(List.of(first, second), ALLOWED).definitions();
+        List<ToolCallback> offered = new McpToolDefinitions(List.of(first, second), ALLOWED, 3).definitions();
 
         assertThat(names(offered)).containsExactly("lookupOrder", "checkSanctionsList");
         assertThat(offered.getFirst().getToolDefinition().description()).isEqualTo("lookupOrder from first");
@@ -58,15 +59,25 @@ class McpToolDefinitionsTest {
         McpSyncClient client = server(page("p2", "a", "lookupOrder"));
         when(client.listTools(eq("p2"))).thenReturn(page(null, "a", "checkSanctionsList"));
 
-        assertThat(names(new McpToolDefinitions(List.of(client), ALLOWED).definitions()))
+        assertThat(names(new McpToolDefinitions(List.of(client), ALLOWED, 3).definitions()))
                 .containsExactly("lookupOrder", "checkSanctionsList");
+    }
+
+    @Test
+    void aServerThatKeepsReturningACursorIsReadUpToThePageLimit() {
+        McpSyncClient client = server(page("again", "a", "lookupOrder"));
+        when(client.listTools(eq("again"))).thenReturn(page("again", "a", "checkSanctionsList"));
+
+        assertThat(names(new McpToolDefinitions(List.of(client), ALLOWED, 3).definitions()))
+                .containsExactly("lookupOrder", "checkSanctionsList");
+        verify(client, times(3)).listTools(any());
     }
 
     @Test
     void anOfferedToolCannotBeExecutedHere() {
         McpSyncClient client = server(page(null, "a", "lookupOrder"));
 
-        ToolCallback tool = new McpToolDefinitions(List.of(client), ALLOWED).definitions().getFirst();
+        ToolCallback tool = new McpToolDefinitions(List.of(client), ALLOWED, 3).definitions().getFirst();
 
         assertThat(tool.getToolDefinition().inputSchema()).contains("orderId");
         assertThatThrownBy(() -> tool.call("{}")).isInstanceOf(IllegalStateException.class);

@@ -78,6 +78,10 @@ spring:
               endpoint: /mcp
 
 app:
+  mcp:
+    # tools/list pages read per MCP server on each request; later pages are ignored, so a server that keeps returning
+    # a cursor cannot hold the listener beyond the poll budget (KafkaPollBudget counts every page).
+    max-tool-pages: 3
   chat:
     timeout: 5m
     # Streamed text is sent to the client in chunks of about this many characters.

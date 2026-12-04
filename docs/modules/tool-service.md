@@ -59,7 +59,7 @@ tool that is not read-only, also that the call may still have run).
 |---|---|
 | `spring.ai.mcp.client.streamable-http.connections.business-tools.url` | `${MCP_BASE_URL:http://localhost:8091}` |
 | `spring.ai.mcp.client.request-timeout` | `30s` |
-| `app.mcp.catalog-ttl` | `60s` |
+| `app.mcp.catalog-ttl` / `max-tool-pages` | `60s` / `3` (`tools/list` pages per server; later pages are ignored) |
 | `app.tools.allowed` | `${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}` (empty = no tools) |
 | `app.tools.idempotency-ttl` | `24h` |
 | `app.tools.call-attempts` / `call-retry-backoff` | `3` / `1s` |
@@ -69,9 +69,10 @@ tool that is not read-only, also that the call may still have run).
 | `spring.kafka.consumer.properties.connections.max.idle.ms` | `660000` (above the poll interval) |
 
 As in ai-service, each poll returns one record and `KafkaPollBudget` fails startup unless the slowest tool call fits
-`max-poll-interval`: catalog refresh, every attempt of the tool call, audit record and result, each bounded by its
-timeout. Raw overrides under `spring.kafka.properties` or `spring.kafka.consumer.properties` / `producer.properties`
-count, as they do for the Kafka clients.
+`max-poll-interval`: catalog refresh of every server (`initialize` and up to `app.mcp.max-tool-pages` pages), every
+attempt of the tool call, audit record and result, each bounded by its timeout (4 min 2 s with the defaults). Raw
+overrides under `spring.kafka.properties` or `spring.kafka.consumer.properties` / `producer.properties` count, as they
+do for the Kafka clients.
 
 ## Audit record
 

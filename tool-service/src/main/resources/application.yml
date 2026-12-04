@@ -53,6 +53,9 @@ spring:
 app:
   mcp:
     catalog-ttl: 60s
+    # tools/list pages read per MCP server; later pages are ignored, so a server that keeps returning a cursor cannot
+    # hold the listener beyond the poll budget (KafkaPollBudget counts every page).
+    max-tool-pages: 3
   kafka:
     # Results wait this long for the broker acknowledgement before the call record is redelivered.
     publish-timeout: 10s

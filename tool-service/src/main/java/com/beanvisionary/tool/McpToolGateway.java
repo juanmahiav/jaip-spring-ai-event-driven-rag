@@ -23,7 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * Tools are discovered with {@code tools/list}. Each server's answer is cached on its own for
  * {@code app.mcp.catalog-ttl}, so one server being down does not hide the tools of the others. Clients are
- * initialised lazily, so tool-service starts even when the MCP server is not up yet.
+ * initialised lazily, so tool-service starts even when the MCP server is not up yet. At most
+ * {@code app.mcp.max-tool-pages} pages are read per server, so a server that keeps returning a cursor cannot hold the
+ * Kafka listener beyond its poll budget; tools on later pages are ignored (and logged).
  */
 @Component
 public class McpToolGateway {
@@ -34,6 +36,7 @@ public class McpToolGateway {
 
     private final List<McpSyncClient> clients;
     private final Duration catalogTtl;
+    private final int maxToolPages;
     private final Clock clock;
     private final ObservationRegistry observations;
 
@@ -42,10 +45,15 @@ public class McpToolGateway {
 
     public McpToolGateway(List<McpSyncClient> clients,
                           @Value("${app.mcp.catalog-ttl:60s}") Duration catalogTtl,
+                          @Value("${app.mcp.max-tool-pages:3}") int maxToolPages,
                           Clock clock,
                           ObservationRegistry observations) {
+        if (maxToolPages < 1) {
+            throw new IllegalArgumentException("app.mcp.max-tool-pages must be at least 1");
+        }
         this.clients = clients;
         this.catalogTtl = catalogTtl;
+        this.maxToolPages = maxToolPages;
         this.clock = clock;
         this.observations = observations;
     }
@@ -121,11 +129,16 @@ public class McpToolGateway {
             }
             Map<String, McpSchema.Tool> tools = new LinkedHashMap<>();
             String cursor = null;
+            int pages = 0;
             do {
                 McpSchema.ListToolsResult page = client.listTools(cursor);
                 page.tools().forEach(t -> tools.putIfAbsent(t.name(), t));
                 cursor = page.nextCursor();
-            } while (cursor != null);
+            } while (cursor != null && ++pages < maxToolPages);
+            if (cursor != null) {
+                log.warn("MCP server {} publishes more than {} page(s) of tools (app.mcp.max-tool-pages); the tools on "
+                        + "later pages are ignored", client.getClientInfo(), maxToolPages);
+            }
             servers.put(client, new ServerCatalog(Map.copyOf(tools), clock.instant()));
             log.info("MCP catalog of {} refreshed: {}", client.getClientInfo(), tools.keySet());
             return true;

@@ -22,7 +22,7 @@ import static org.mockito.Mockito.when;
 class McpToolGatewayTest {
 
     private final McpSyncClient client = mock(McpSyncClient.class);
-    private final McpToolGateway gateway = new McpToolGateway(List.of(client), Duration.ofMinutes(1), Clock.systemUTC(),
+    private final McpToolGateway gateway = new McpToolGateway(List.of(client), Duration.ofMinutes(1), 3, Clock.systemUTC(),
             ObservationRegistry.NOOP);
 
     @Test
@@ -58,12 +58,23 @@ class McpToolGatewayTest {
         when(healthy.listTools(any())).thenReturn(new McpSchema.ListToolsResult(
                 List.of(Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER)), null));
         when(down.listTools(any())).thenThrow(new IllegalStateException("connection refused"));
-        McpToolGateway twoServers = new McpToolGateway(List.of(healthy, down), Duration.ofMinutes(1),
+        McpToolGateway twoServers = new McpToolGateway(List.of(healthy, down), Duration.ofMinutes(1), 3,
                 Clock.systemUTC(), ObservationRegistry.NOOP);
 
         assertThat(twoServers.find("lookupOrder")).get().extracting(McpToolGateway.DiscoveredTool::client).isSameAs(healthy);
         // The other server may publish an unknown name: its absence is not proven.
         assertThatThrownBy(() -> twoServers.find("launchCampaign")).isInstanceOf(McpUnavailableException.class);
+    }
+
+    @Test
+    void aServerThatKeepsReturningACursorIsReadUpToThePageLimit() {
+        when(client.isInitialized()).thenReturn(true);
+        when(client.listTools(any())).thenReturn(new McpSchema.ListToolsResult(
+                List.of(Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER)), "again"));
+
+        assertThat(gateway.refresh()).isTrue();
+        assertThat(gateway.find("lookupOrder")).isPresent();
+        verify(client, times(3)).listTools(any());
     }
 
     @Test
