@@ -30,7 +30,7 @@ by an allowlist, schema validation and an audit trail.
   through Kafka, the LLM, the vector store and the MCP server.
 - **Evaluation.** A labelled question set (English and Spanish) and an evaluation module that compares embedding
   models and scores answers. It is how the default embedding model and similarity threshold were chosen.
-- **Quality.** 100 tests, including Testcontainers integration tests with real Kafka and Qdrant and a scripted test
+- **Quality.** 118 tests, including Testcontainers integration tests with real Kafka and Qdrant and a scripted test
   double instead of the LLM, run by GitHub Actions on every pull request.
 
 ## Architecture
