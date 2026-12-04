@@ -28,12 +28,23 @@ Port 8082. The only component that executes tools. It sits between the model's t
 6. A `ToolResultEvent` (`SUCCESS`, `REJECTED` or `ERROR`, with latency) is published on `ai.tool.results.v2`, and
    the listener waits for the acknowledgement (redelivery on failure; the ledger prevents a second execution).
 
-Every call that reached the MCP server is recorded in the ledger for `app.tools.idempotency-ttl` (24 h), even when it
-failed, because a timed-out call may have run. The ledger is in memory: it is lost on restart and not shared between
-instances. After a restart, `launchCampaign` still runs once per request because the MCP server honours the
-idempotency key; a read-only tool may run again, which has no side effect.
+Every answered call, success or tool error, is recorded in the ledger for `app.tools.idempotency-ttl` (24 h). A call
+that gets no answer (connection refused, timeout, an MCP server restart that dropped the session) is handled by
+whether the tool is safe to repeat:
 
-Transport errors are reported without internal details (only the exception type).
+- read-only or idempotent per its MCP annotations (`lookupOrder`, `checkSanctionsList`), or listed in
+  `app.tools.idempotency-key-tools` because the server runs it once per key (`launchCampaign`): it is called again
+  with the same idempotency key, up to `app.tools.call-attempts` (3) times with `app.tools.call-retry-backoff` (1 s)
+  in between. If no attempt is answered, the failure is reported but not recorded, so a redelivery tries again
+  instead of replaying the outage;
+- any other tool is called once, and its failure is recorded and replayed, because the call may have run.
+
+The ledger is in memory: it is lost on restart and not shared between instances. After a restart, `launchCampaign`
+still runs once per request because the MCP server honours the idempotency key; a read-only tool may run again, which
+has no side effect.
+
+Transport errors are reported without internal details (only the exception type and the number of attempts; for a
+tool that is not read-only, also that the call may still have run).
 
 ## Configuration
 
@@ -44,11 +55,14 @@ Transport errors are reported without internal details (only the exception type)
 | `app.mcp.catalog-ttl` | `60s` |
 | `app.tools.allowed` | `${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}` (empty = no tools) |
 | `app.tools.idempotency-ttl` | `24h` |
+| `app.tools.call-attempts` / `call-retry-backoff` | `3` / `1s` |
+| `app.tools.idempotency-key-tools` | `launchCampaign` |
 | `app.kafka.publish-timeout` | `10s` |
 | `spring.kafka.consumer.max-poll-records` / `max-poll-interval` | `1` / `10m` |
 
 As in ai-service, each poll returns one record and `KafkaPollBudget` fails startup unless the slowest tool call fits
-`max-poll-interval`: catalog refresh, tool call, audit record and result, each bounded by its timeout.
+`max-poll-interval`: catalog refresh, every attempt of the tool call, audit record and result, each bounded by its
+timeout.
 
 ## Audit record
 

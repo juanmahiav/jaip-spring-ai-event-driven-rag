@@ -58,6 +58,11 @@ app:
     idempotency-ttl: 24h
     # Tools the model may execute. A tool published by the MCP server but not listed here is rejected and audited.
     allowed: ${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}
+    # A call that gets no answer is repeated with the same idempotency key, only for tools that are safe to repeat:
+    # read-only or idempotent per their MCP annotations, or listed here because the server runs them once per key.
+    call-attempts: 3
+    call-retry-backoff: 1s
+    idempotency-key-tools: launchCampaign
 
 management:
   tracing:

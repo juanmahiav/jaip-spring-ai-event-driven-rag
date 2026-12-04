@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hash>`) in the MCP request `_meta`; `launchCampaign` records campaigns by key in a file on the `mcp_data` volume, so
   a redelivered call after a restart returns the same campaign (`replayed: true`) instead of scheduling another. A key
   repeated with other arguments is rejected, and a `requestId` reused later for another question gets a new key.
+  A call that gets no answer is repeated with the same key (3 attempts) when the tool is safe to repeat.
 - `docker/check-compose-env.py` (run in CI) checks that compose passes every setting the services read.
 - **Citations**: final answers include the ids of the retrieved documents; `vector-service` keeps a stable
   `source_id` per document and upserts are idempotent.

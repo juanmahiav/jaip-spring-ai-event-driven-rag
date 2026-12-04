@@ -32,9 +32,16 @@ class ToolExecutorTest {
     private final ToolAuditLog audit = mock(ToolAuditLog.class);
     private final ToolPolicy policy = new ToolPolicy(List.of("lookupOrder", "launchCampaign"), Schemas.JSON);
     private final ExecutionLedger ledger = new ExecutionLedger(Duration.ofHours(1), Clock.systemUTC());
-    private final ToolExecutor executor = new ToolExecutor(gateway, policy, audit, ledger, Schemas.JSON);
+    private final ToolExecutor executor = new ToolExecutor(gateway, policy, audit, ledger, Schemas.JSON, 3,
+            Duration.ZERO, List.of("launchCampaign"));
     private final McpToolGateway.DiscoveredTool lookupOrder = new McpToolGateway.DiscoveredTool(
-            Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER), mock(McpSyncClient.class));
+            Schemas.tool("lookupOrder", Schemas.LOOKUP_ORDER, Schemas.READ_ONLY), mock(McpSyncClient.class));
+    private final McpToolGateway.DiscoveredTool campaign = new McpToolGateway.DiscoveredTool(
+            Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN, Schemas.SIDE_EFFECT), mock(McpSyncClient.class));
+
+    private static McpSchema.CallToolResult ok(String json) {
+        return McpSchema.CallToolResult.builder().addTextContent(json).isError(false).build();
+    }
 
     private static ToolCallEvent call(String tool, Map<String, Object> args) {
         return new ToolCallEvent("r-1", "u-1", "s-1", "where is my order?", tool, args, List.of("doc:1"), Instant.now());
@@ -68,8 +75,6 @@ class ToolExecutorTest {
 
     @Test
     void nullOptionalArgumentsAreTreatedAsOmitted() {
-        McpToolGateway.DiscoveredTool campaign = new McpToolGateway.DiscoveredTool(
-                Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN), mock(McpSyncClient.class));
         when(gateway.find("launchCampaign")).thenReturn(Optional.of(campaign));
         when(gateway.call(any(), anyMap(), anyString())).thenReturn(McpSchema.CallToolResult.builder()
                 .addTextContent("{\"campaignId\":\"cmp_1\"}").isError(false).build());
@@ -133,8 +138,6 @@ class ToolExecutorTest {
     @Test
     void theSameRequestIdReusedForAnotherQuestionIsAnotherRequest() {
         // The gateway and ai-service forget a requestId after an hour; the ledger keeps it for a day.
-        McpToolGateway.DiscoveredTool campaign = new McpToolGateway.DiscoveredTool(
-                Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN), mock(McpSyncClient.class));
         when(gateway.find("launchCampaign")).thenReturn(Optional.of(campaign));
         when(gateway.call(any(), anyMap(), anyString()))
                 .thenReturn(McpSchema.CallToolResult.builder().addTextContent("{\"campaignId\":\"cmp_1\"}").isError(false).build())
@@ -218,6 +221,68 @@ class ToolExecutorTest {
         assertThat(result.status()).isEqualTo(Status.ERROR);
         assertThat(result.error()).contains("orderId must be");
         assertThat(result.result()).isEmpty();
+    }
+
+    @Test
+    void aReadOnlyToolIsCalledAgainWithTheSameKeyWhenACallGetsNoAnswer() {
+        // E.g. the MCP server restarted and dropped the session; the SDK opens a new one on the next call.
+        when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
+        when(gateway.call(any(), anyMap(), anyString()))
+                .thenThrow(new IllegalStateException("MCP session not found"))
+                .thenReturn(ok("{\"orderId\":\"A1234\",\"found\":true}"));
+        ToolCallEvent call = call("lookupOrder", Map.of("orderId", "A1234"));
+
+        ToolResultEvent result = executor.execute(call);
+
+        assertThat(result.status()).isEqualTo(Status.SUCCESS);
+        verify(gateway, times(2)).call(eq(lookupOrder), eq(Map.of("orderId", "A1234")),
+                eq(ExecutionLedger.idempotencyKey(call)));
+    }
+
+    @Test
+    void aToolThatHonoursTheIdempotencyKeyIsCalledAgainWithTheSameKey() {
+        when(gateway.find("launchCampaign")).thenReturn(Optional.of(campaign));
+        when(gateway.call(any(), anyMap(), anyString()))
+                .thenThrow(new IllegalStateException("read timed out"))
+                .thenReturn(ok("{\"campaignId\":\"cmp_1\",\"replayed\":true}"));
+        ToolCallEvent call = call("launchCampaign", Map.of("budget", 250));
+
+        ToolResultEvent result = executor.execute(call);
+
+        assertThat(result.status()).isEqualTo(Status.SUCCESS);
+        verify(gateway, times(2)).call(eq(campaign), eq(Map.of("budget", 250)), eq(ExecutionLedger.idempotencyKey(call)));
+    }
+
+    @Test
+    void aRepeatableToolThatStaysUnreachableIsTriedAgainOnRedeliveryInsteadOfReplayed() {
+        when(gateway.find("lookupOrder")).thenReturn(Optional.of(lookupOrder));
+        when(gateway.call(any(), anyMap(), anyString())).thenThrow(new IllegalStateException("connection refused"));
+        ToolCallEvent call = call("lookupOrder", Map.of("orderId", "A1234"));
+
+        ToolResultEvent first = executor.execute(call);
+        executor.execute(call);
+
+        assertThat(first.status()).isEqualTo(Status.ERROR);
+        assertThat(first.error()).contains("after 3 attempt(s)").doesNotContain("may still have run");
+        verify(gateway, times(6)).call(any(), anyMap(), anyString());
+        verify(audit, never()).record(any(), eq(ToolPolicy.DUPLICATE), any());
+    }
+
+    @Test
+    void aToolThatIsNotSafeToRepeatIsCalledOnceAndItsFailureIsReplayed() {
+        ToolExecutor withoutKeyTools = new ToolExecutor(gateway, policy, audit, ledger, Schemas.JSON, 3, Duration.ZERO,
+                List.of());
+        when(gateway.find("launchCampaign")).thenReturn(Optional.of(campaign));
+        when(gateway.call(any(), anyMap(), anyString())).thenThrow(new IllegalStateException("read timed out"));
+        ToolCallEvent call = call("launchCampaign", Map.of("budget", 250));
+
+        ToolResultEvent first = withoutKeyTools.execute(call);
+        ToolResultEvent second = withoutKeyTools.execute(call);
+
+        assertThat(first.error()).contains("after 1 attempt(s)").contains("may still have run");
+        assertThat(second).isEqualTo(first);
+        verify(gateway, times(1)).call(any(), anyMap(), anyString());
+        verify(audit).record(eq(call), eq(ToolPolicy.DUPLICATE), eq(first));
     }
 
     @Test
