@@ -24,12 +24,13 @@ characters, order ids of one letter and 4-10 digits, campaign budget above 0 and
 ### Idempotency key
 
 `launchCampaign` is not idempotent by itself: each call schedules a new campaign. A client can send an idempotency key
-in the request `_meta` under `com.beanvisionary/idempotency-key` (tool-service sends `<sessionId>/<requestId>/<tool>`).
-`CampaignStore` then schedules at most one campaign per key: the key is checked, the campaign created and the store
-file replaced atomically under one lock, and the campaign is returned only after it was written. A repeated key
-returns the recorded campaign with `replayed: true` (if the arguments differ, a warning is logged and the recorded
-campaign is still returned). A rejected call (e.g. budget too high) records nothing. Calls without a key, such as
-from MCP Inspector, are not deduplicated.
+in the request `_meta` under `com.beanvisionary/idempotency-key` (tool-service sends
+`<sessionId>/<requestId>/<tool>/<question hash>`). `CampaignStore` then schedules at most one campaign per key: the
+key is checked, the campaign created and the store file replaced atomically under one lock, and the campaign is
+returned only after it was written. A repeated key with the same arguments returns the recorded campaign with
+`replayed: true`; with other arguments the call is rejected as a tool error, so a different campaign is never answered
+with the one recorded under the key. A rejected call (e.g. budget too high) records nothing. Calls without a key, such
+as from MCP Inspector, are not deduplicated.
 
 The store is `APP_CAMPAIGNS_STORE` (`data/campaigns.json` by default; `/data/campaigns.json` on the `mcp_data` volume
 in compose). The lock is per process, so a single server instance is assumed; several instances would need a shared

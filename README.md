@@ -256,7 +256,7 @@ Compose keeps no Grafana volume: a changed password survives `stop` and `start`,
 | Allowlist enforced again, undeclared arguments rejected, arguments validated against the tool's JSON schema | `tool-service` – `ToolPolicy` |
 | Domain rules (name length, order id format, maximum campaign budget) | `mcp-server` |
 | `launchCampaign` schedules one campaign per request even after a restart: tool-service sends an idempotency key in the MCP `_meta` and the server records campaigns by key in a file on a volume | `tool-service`, `mcp-server` – `CampaignStore` |
-| A tool runs at most once per request (session and `requestId`): a redelivered or retried call gets the recorded result instead of a second execution | `tool-service` – `ExecutionLedger` |
+| A tool runs at most once per request (session, `requestId` and question): a redelivered or retried call gets the recorded result instead of a second execution | `tool-service` – `ExecutionLedger` |
 | An unreachable MCP server is reported as an outage, not as an unknown tool | `tool-service` – `McpToolGateway` |
 | Audit record per tool call: request, user, session, trace id, tool, arguments, policy decision, status, result, latency, timestamp | `tool-service` – log `tool-audit` and topic `ai.tool.audit.v1` |
 | Compliance verdicts are rendered from a template, never paraphrased by the model, and fail closed: only an explicit `match: false` clears a transaction; a missing or malformed result, or a failed check, says not to proceed | `ai-service` – `ToolAnswerComposer` |

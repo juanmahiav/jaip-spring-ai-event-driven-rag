@@ -80,6 +80,17 @@ class McpProtocolTest {
     }
 
     @Test
+    void aKeyRepeatedWithOtherArgumentsIsAToolError() {
+        Map<String, Object> meta = Map.of("com.beanvisionary/idempotency-key", "s1/r2/launchCampaign");
+        client.callTool(new McpSchema.CallToolRequest("launchCampaign", Map.of("budget", 500), meta));
+        McpSchema.CallToolResult other = client.callTool(
+                new McpSchema.CallToolRequest("launchCampaign", Map.of("budget", 900), meta));
+
+        assertThat(other.isError()).isTrue();
+        assertThat(((McpSchema.TextContent) other.content().getFirst()).text()).contains("new key");
+    }
+
+    @Test
     void domainValidationErrorsAreReturnedAsToolErrors() {
         McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest("launchCampaign", Map.of("budget", 1_000_000)));
 

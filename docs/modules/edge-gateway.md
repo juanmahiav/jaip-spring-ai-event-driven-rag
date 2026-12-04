@@ -23,9 +23,12 @@ After a `504`, retry with the same `requestId` and the same question. What prote
 
 - ai-service ignores a request it already answered (`ProcessedRequests`, 1 h);
 - tool-service replays a tool it already ran for the request instead of calling it again (`ExecutionLedger`, 24 h);
-- `launchCampaign`, the only tool with a side effect, receives an idempotency key (`<sessionId>/<requestId>/<tool>`)
-  in the MCP request `_meta` and records campaigns by key in a file on a Docker volume, so it schedules one campaign
-  per request even after tool-service or mcp-server restarts.
+- `launchCampaign`, the only tool with a side effect, receives an idempotency key
+  (`<sessionId>/<requestId>/<tool>/<question hash>`) in the MCP request `_meta` and records campaigns by key in a file
+  on a Docker volume, so it schedules one campaign per request even after tool-service or mcp-server restarts.
+
+The question is part of the tool-service and MCP keys because the gateway and ai-service forget a `requestId` after
+an hour: a `requestId` reused later for another question is a new request, not a replay of the first one.
 
 Limits: the registries of ai-service, tool-service and the gateway are in memory and per instance. After an ai-service
 restart a retried request is processed again (the gateway still forwards one final answer per request, and no second

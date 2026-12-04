@@ -4,9 +4,9 @@ Port 8082. The only component that executes tools. It sits between the model's t
 
 ## Flow
 
-1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`. If the tool already ran for this session
-   and `requestId`, `ExecutionLedger` replays the recorded result (audited as `duplicate`) instead of running it again.
-   The same `requestId` in another session is another request.
+1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`. If the tool already ran for this session,
+   `requestId` and question, `ExecutionLedger` replays the recorded result (audited as `duplicate`) instead of running
+   it again. The same `requestId` in another session, or later with another question, is another request.
 2. `McpToolGateway` finds the tool in the catalogs discovered with MCP `tools/list`: one catalog per configured server,
    cached for 60 s and refreshed when a name is unknown, so a server that is down does not hide the tools of the
    others. Clients are initialised lazily, so the service starts before the MCP server. A tool is reported unknown
@@ -20,7 +20,9 @@ Port 8082. The only component that executes tools. It sits between the model's t
      it is not sent to the server.
 4. If allowed, the tool is called with MCP `tools/call` inside an `mcp.tool.call` observation (span and timer per
    tool and outcome). The W3C trace context is forwarded to the server (`McpTracingConfig`), and the request `_meta`
-   carries the idempotency key `<sessionId>/<requestId>/<tool>` (`com.beanvisionary/idempotency-key`).
+   carries the idempotency key `<sessionId>/<requestId>/<tool>/<question hash>` (`com.beanvisionary/idempotency-key`;
+   the hash is the first 16 hex characters of the SHA-256 of the question, so a `requestId` reused for another question
+   is another request).
 5. `ToolAuditLog` writes one `ToolAuditEvent` per call, executed or rejected, as a JSON line on the `tool-audit`
    logger and on `ai.tool.audit.v1`.
 6. A `ToolResultEvent` (`SUCCESS`, `REJECTED` or `ERROR`, with latency) is published on `ai.tool.results.v2`, and

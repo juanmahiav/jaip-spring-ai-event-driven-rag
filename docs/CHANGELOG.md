@@ -24,9 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `504 UNCONFIRMED` when the broker did not acknowledge in time, so clients can retry with the same `requestId`, and
   `503 UNAVAILABLE` when the record was not published (also when no broker answered within 5 s). The gateway forwards
   the final answer of a request once, even if ai-service published it twice after a late acknowledgement.
-- **Idempotent side effects**: tool-service sends an idempotency key (`<sessionId>/<requestId>/<tool>`) in the MCP
-  request `_meta`; `launchCampaign` records campaigns by key in a file on the `mcp_data` volume, so a redelivered
-  call after a restart returns the same campaign (`replayed: true`) instead of scheduling another.
+- **Idempotent side effects**: tool-service sends an idempotency key (`<sessionId>/<requestId>/<tool>/<question
+  hash>`) in the MCP request `_meta`; `launchCampaign` records campaigns by key in a file on the `mcp_data` volume, so
+  a redelivered call after a restart returns the same campaign (`replayed: true`) instead of scheduling another. A key
+  repeated with other arguments is rejected, and a `requestId` reused later for another question gets a new key.
 - `docker/check-compose-env.py` (run in CI) checks that compose passes every setting the services read.
 - **Citations**: final answers include the ids of the retrieved documents; `vector-service` keeps a stable
   `source_id` per document and upserts are idempotent.

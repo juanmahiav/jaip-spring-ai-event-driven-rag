@@ -33,7 +33,7 @@ public class BusinessTools {
     private static final Pattern ORDER_ID = Pattern.compile("^[A-Za-z]\\d{4,10}$");
     /**
      * Request {@code _meta} entry with the caller's idempotency key. tool-service sends
-     * {@code <sessionId>/<requestId>/<tool>}; other clients may omit it.
+     * {@code <sessionId>/<requestId>/<tool>/<question hash>}; other clients may omit it.
      */
     public static final String IDEMPOTENCY_KEY_META = "com.beanvisionary/idempotency-key";
 
@@ -82,7 +82,9 @@ public class BusinessTools {
     /**
      * Not idempotent by itself: every call schedules a new campaign. A caller that sends an idempotency key in the
      * request {@code _meta} ({@value #IDEMPOTENCY_KEY_META}) gets at most one campaign per key, also across restarts
-     * ({@link CampaignStore}); a repeated key returns the recorded campaign with {@code replayed: true}.
+     * ({@link CampaignStore}). A repeated key with the same arguments returns the recorded campaign with
+     * {@code replayed: true}; with other arguments it is rejected, so a different campaign is never answered with the
+     * one recorded under the key.
      */
     @McpTool(name = "launchCampaign",
             description = "Schedule a marketing campaign. Only call it when the user explicitly asks to launch "
@@ -106,11 +108,13 @@ public class BusinessTools {
         CampaignLaunchResult result = campaigns.launchOnce(idempotencyKey,
                 () -> launch(budget, channel, audienceId, creative));
         if (result.replayed()) {
-            log.info("launchCampaign replayed campaignId={} for idempotency key {}", result.campaignId(), idempotencyKey);
             if (!sameArguments(result, budget, channel, audienceId, creative)) {
-                log.warn("launchCampaign key {} repeated with different arguments; the recorded campaign is returned",
-                        idempotencyKey);
+                log.warn("launchCampaign key {} repeated with different arguments; rejected (campaign {} was launched "
+                        + "with the key)", idempotencyKey, result.campaignId());
+                throw new IllegalArgumentException("this idempotency key was already used to launch campaign "
+                        + result.campaignId() + " with other arguments; a different campaign needs a new key");
             }
+            log.info("launchCampaign replayed campaignId={} for idempotency key {}", result.campaignId(), idempotencyKey);
         }
         return result;
     }

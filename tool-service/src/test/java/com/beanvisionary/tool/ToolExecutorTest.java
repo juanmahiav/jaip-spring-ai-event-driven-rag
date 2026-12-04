@@ -80,7 +80,7 @@ class ToolExecutorTest {
         ToolResultEvent result = executor.execute(call("launchCampaign", args));
 
         assertThat(result.status()).isEqualTo(Status.SUCCESS);
-        verify(gateway).call(eq(campaign), eq(Map.of("budget", 250)), eq("s-1/r-1/launchCampaign"));
+        verify(gateway).call(eq(campaign), eq(Map.of("budget", 250)), eq(ExecutionLedger.idempotencyKey(call("launchCampaign", args))));
     }
 
     @Test
@@ -128,6 +128,41 @@ class ToolExecutorTest {
 
         verify(gateway, times(2)).call(any(), anyMap(), anyString());
         verify(audit, never()).record(any(), eq(ToolPolicy.DUPLICATE), any());
+    }
+
+    @Test
+    void theSameRequestIdReusedForAnotherQuestionIsAnotherRequest() {
+        // The gateway and ai-service forget a requestId after an hour; the ledger keeps it for a day.
+        McpToolGateway.DiscoveredTool campaign = new McpToolGateway.DiscoveredTool(
+                Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN), mock(McpSyncClient.class));
+        when(gateway.find("launchCampaign")).thenReturn(Optional.of(campaign));
+        when(gateway.call(any(), anyMap(), anyString()))
+                .thenReturn(McpSchema.CallToolResult.builder().addTextContent("{\"campaignId\":\"cmp_1\"}").isError(false).build())
+                .thenReturn(McpSchema.CallToolResult.builder().addTextContent("{\"campaignId\":\"cmp_2\"}").isError(false).build());
+        ToolCallEvent first = new ToolCallEvent("r-1", "u-1", "s-1", "launch 2500 on Facebook", "launchCampaign",
+                Map.of("budget", 2500), List.of(), Instant.now());
+        ToolCallEvent later = new ToolCallEvent("r-1", "u-1", "s-1", "launch 4000 on LinkedIn", "launchCampaign",
+                Map.of("budget", 4000), List.of(), Instant.now());
+
+        ToolResultEvent firstResult = executor.execute(first);
+        ToolResultEvent laterResult = executor.execute(later);
+
+        assertThat(firstResult.result()).containsEntry("campaignId", "cmp_1");
+        assertThat(laterResult.result()).containsEntry("campaignId", "cmp_2");
+        assertThat(ExecutionLedger.idempotencyKey(first)).isNotEqualTo(ExecutionLedger.idempotencyKey(later));
+        verify(gateway).call(eq(campaign), eq(Map.of("budget", 2500)), eq(ExecutionLedger.idempotencyKey(first)));
+        verify(gateway).call(eq(campaign), eq(Map.of("budget", 4000)), eq(ExecutionLedger.idempotencyKey(later)));
+        verify(audit, never()).record(any(), eq(ToolPolicy.DUPLICATE), any());
+    }
+
+    @Test
+    void theIdempotencyKeyNamesTheRequestTheToolAndTheQuestion() {
+        ToolCallEvent call = call("launchCampaign", Map.of("budget", 250));
+
+        assertThat(ExecutionLedger.idempotencyKey(call))
+                .startsWith("s-1/r-1/launchCampaign/")
+                .hasSize("s-1/r-1/launchCampaign/".length() + ExecutionLedger.QUESTION_HASH_LENGTH)
+                .isEqualTo(ExecutionLedger.idempotencyKey(call("launchCampaign", Map.of("budget", 999))));
     }
 
     @Test

@@ -41,12 +41,12 @@ class McpToolGatewayTest {
                 Schemas.tool("launchCampaign", Schemas.LAUNCH_CAMPAIGN), client);
         when(client.callTool(any())).thenReturn(McpSchema.CallToolResult.builder().addTextContent("{}").isError(false).build());
 
-        gateway.call(campaign, Map.of("budget", 100), "s-1/r-1/launchCampaign");
+        gateway.call(campaign, Map.of("budget", 100), "s-1/r-1/launchCampaign/9f86d081884c7d65");
 
         ArgumentCaptor<McpSchema.CallToolRequest> request = ArgumentCaptor.forClass(McpSchema.CallToolRequest.class);
         verify(client).callTool(request.capture());
         assertThat(request.getValue().arguments()).containsEntry("budget", 100);
-        assertThat(request.getValue().meta()).containsEntry("com.beanvisionary/idempotency-key", "s-1/r-1/launchCampaign");
+        assertThat(request.getValue().meta()).containsEntry("com.beanvisionary/idempotency-key", "s-1/r-1/launchCampaign/9f86d081884c7d65");
     }
 
     @Test

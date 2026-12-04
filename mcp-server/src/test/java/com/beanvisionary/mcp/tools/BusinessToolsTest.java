@@ -79,6 +79,18 @@ class BusinessToolsTest {
     }
 
     @Test
+    void aKeyRepeatedWithOtherArgumentsIsRejectedAndLaunchesNothing() {
+        CampaignLaunchResult first = tools().launchCampaign(2500.0, "Facebook", 7, "CR-1", key("s1/r3/launchCampaign"));
+
+        assertThatThrownBy(() -> tools().launchCampaign(4000.0, "LinkedIn", 9, "CR-2", key("s1/r3/launchCampaign")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(first.campaignId()).hasMessageContaining("new key");
+        CampaignLaunchResult again = tools().launchCampaign(2500.0, "Facebook", 7, "CR-1", key("s1/r3/launchCampaign"));
+        assertThat(again.campaignId()).isEqualTo(first.campaignId());
+        assertThat(again.replayed()).isTrue();
+    }
+
+    @Test
     void aRejectedLaunchIsNotRecordedUnderItsKey() {
         BusinessTools tools = tools();
         assertThatThrownBy(() -> tools.launchCampaign(50_000.0, null, null, null, key("s1/r2/launchCampaign")))
