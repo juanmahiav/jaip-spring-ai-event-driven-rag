@@ -3,6 +3,8 @@ package com.beanvisionary.ai.chat;
 import com.beanvisionary.common.ChatResponse;
 import com.beanvisionary.common.ToolCall;
 import com.beanvisionary.common.ToolCallEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
@@ -21,10 +23,13 @@ import static com.beanvisionary.common.KafkaTopics.AI_TOOL_CALLS;
  * Publishes answers and tool calls; every record is keyed by requestId.
  * <p>
  * Final answers and tool calls wait for the broker acknowledgement and throw if it does not arrive, so the Kafka
- * listener fails and the input record is redelivered. Streaming chunks are fire-and-forget.
+ * listener fails and the input record is redelivered. Streaming chunks are fire-and-forget: a chunk that cannot be sent
+ * is logged and skipped, because the final answer carries the whole text.
  */
 @Component
 public class ResponsePublisher {
+
+    private static final Logger log = LoggerFactory.getLogger(ResponsePublisher.class);
 
     private final KafkaTemplate<String, Object> kafka;
     private final Duration publishTimeout;
@@ -35,8 +40,21 @@ public class ResponsePublisher {
         this.publishTimeout = publishTimeout;
     }
 
+    /**
+     * Publishes a streaming chunk without waiting. It never throws: a lost chunk must not end the stream, or the request
+     * would be answered as a model failure although the model is still answering.
+     */
     public void partial(String requestId, String userId, String sessionId, String delta) {
-        kafka.send(AI_RESPONSES, requestId, ChatResponse.partial(requestId, userId, sessionId, delta));
+        try {
+            kafka.send(AI_RESPONSES, requestId, ChatResponse.partial(requestId, userId, sessionId, delta))
+                    .whenComplete((sent, error) -> {
+                        if (error != null) {
+                            log.warn("Streaming chunk for request {} not delivered: {}", requestId, error.toString());
+                        }
+                    });
+        } catch (RuntimeException e) {
+            log.warn("Streaming chunk for request {} not sent: {}", requestId, e.toString());
+        }
     }
 
     /** Publishes the final answer and waits for the acknowledgement. */

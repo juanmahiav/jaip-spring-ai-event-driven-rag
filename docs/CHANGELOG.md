@@ -60,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sources; `ai-service` no longer keeps per-request context in memory. Because the contract changed, the topics are
   now `ai.tool.calls.v2` and `ai.tool.results.v2`.
 - Kafka consumers use typed JSON with explicit type mappings and `ErrorHandlingDeserializer`.
-- Streamed text is sent as deltas in chunks of about 64 characters (previously the whole text so far, per token).
+- Streamed text is sent as deltas in chunks of about 64 characters (previously the whole text so far, per token). A
+  chunk that cannot be sent is skipped instead of ending the answer as a model failure.
 - Sanctions screening matches normalised full names or name tokens instead of substrings.
 - `POST /api/chat` returns 202, validates the query length and returns 503 when Kafka is unavailable.
 - Prompts moved to `common` (`PromptTemplates`, versioned). Template `answer-v2` names the expected answer language
