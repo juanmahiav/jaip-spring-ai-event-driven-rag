@@ -63,7 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Streamed text is sent as deltas in chunks of about 64 characters (previously the whole text so far, per token).
 - Sanctions screening matches normalised full names or name tokens instead of substrings.
 - `POST /api/chat` returns 202, validates the query length and returns 503 when Kafka is unavailable.
-- Prompts moved to `common` (`PromptTemplates`, versioned).
+- Prompts moved to `common` (`PromptTemplates`, versioned). Template `answer-v2` names the expected answer language
+  explicitly: with tool definitions attached, `gpt-oss:20b` answered English questions in Portuguese or Swedish about
+  half the time under `answer-v1` ("answer in the language of the question").
 - Documentation rewritten; `docs/guides/local_seup.md` renamed to `local-setup.md`.
 
 ### Fixed
