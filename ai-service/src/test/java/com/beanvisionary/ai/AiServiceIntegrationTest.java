@@ -292,18 +292,7 @@ class AiServiceIntegrationTest {
     }
 
     private static ToolCallback definition(String name) {
-        ToolDefinition definition = ToolDefinition.builder().name(name).description(name)
-                .inputSchema("{\"type\":\"object\",\"properties\":{}}").build();
-        return new DefinitionOnlyToolCallback(new ToolCallback() {
-            @Override
-            public ToolDefinition getToolDefinition() {
-                return definition;
-            }
-
-            @Override
-            public String call(String toolInput) {
-                throw new AssertionError("tools must not be executed by ai-service");
-            }
-        });
+        return new DefinitionOnlyToolCallback(ToolDefinition.builder().name(name).description(name)
+                .inputSchema("{\"type\":\"object\",\"properties\":{}}").build());
     }
 }

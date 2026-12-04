@@ -1,20 +1,29 @@
 package com.beanvisionary.ai.tools;
 
 import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
+import org.springframework.ai.mcp.McpToolUtils;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
- * Builds the tool list offered to the model from what the MCP server publishes ({@code tools/list}).
+ * Builds the tool list offered to the model from what the MCP servers publish ({@code tools/list}).
  * <p>
- * The MCP client is used for discovery only; the returned callbacks cannot execute tools. The Spring AI provider
- * caches the list and invalidates it when the server sends {@code notifications/tools/list_changed}.
+ * Every server is initialised and asked on its own, on each request: a server that is down or fails only hides its
+ * own tools, and the model is offered those of the servers that answered. Least privilege at prompt level: only tools
+ * in {@code app.tools.allowed} are offered; tool-service checks the same allowlist again before executing, so a
+ * hallucinated name is rejected and audited. If two servers publish the same name, the first configured one wins, as
+ * in tool-service. The MCP clients are used for discovery only; the returned callbacks cannot execute tools.
  */
 @Component
 public class McpToolDefinitions {
@@ -22,32 +31,50 @@ public class McpToolDefinitions {
     private static final Logger log = LoggerFactory.getLogger(McpToolDefinitions.class);
 
     private final List<McpSyncClient> clients;
-    private final SyncMcpToolCallbackProvider provider;
+    private final Set<String> allowed;
 
-    public McpToolDefinitions(List<McpSyncClient> clients, SyncMcpToolCallbackProvider provider) {
+    public McpToolDefinitions(List<McpSyncClient> clients, @Value("${app.tools.allowed}") List<String> allowed) {
         this.clients = clients;
-        this.provider = provider;
+        // Blank entries are ignored, so an empty allowlist offers no tools to the model.
+        this.allowed = allowed.stream().map(String::trim).filter(n -> !n.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
     }
 
-    /** Tool definitions for the next prompt, or an empty list if the MCP server is unavailable. */
+    /** Definitions of the allowlisted tools of every MCP server that answered; empty if none did. */
     public List<ToolCallback> definitions() {
-        try {
-            boolean initialisedNow = false;
-            for (McpSyncClient client : clients) {
-                if (!client.isInitialized()) {
-                    client.initialize();
-                    initialisedNow = true;
+        Map<String, ToolCallback> offered = new LinkedHashMap<>();
+        for (McpSyncClient client : clients) {
+            List<McpSchema.Tool> tools;
+            try {
+                tools = listTools(client);
+            } catch (RuntimeException e) {
+                log.warn("MCP tool discovery failed for {}, its tools are not offered: {}", client.getClientInfo(),
+                        e.toString());
+                continue;
+            }
+            for (McpSchema.Tool tool : tools) {
+                if (!allowed.contains(tool.name())) {
+                    log.debug("MCP tool '{}' hidden from the model: not in app.tools.allowed", tool.name());
+                } else if (!offered.containsKey(tool.name())) {
+                    offered.put(tool.name(),
+                            new DefinitionOnlyToolCallback(McpToolUtils.createToolDefinition(tool.name(), tool)));
                 }
             }
-            if (initialisedNow) {
-                provider.invalidateCache();
-            }
-            return Arrays.stream(provider.getToolCallbacks())
-                    .<ToolCallback>map(DefinitionOnlyToolCallback::new)
-                    .toList();
-        } catch (RuntimeException e) {
-            log.warn("MCP tool discovery failed, answering without tools: {}", e.toString());
-            return List.of();
         }
+        return List.copyOf(offered.values());
+    }
+
+    private static List<McpSchema.Tool> listTools(McpSyncClient client) {
+        if (!client.isInitialized()) {
+            client.initialize();
+        }
+        List<McpSchema.Tool> tools = new ArrayList<>();
+        String cursor = null;
+        do {
+            McpSchema.ListToolsResult page = client.listTools(cursor);
+            tools.addAll(page.tools());
+            cursor = page.nextCursor();
+        } while (cursor != null);
+        return tools;
     }
 }

@@ -8,8 +8,10 @@ tools itself.
 1. `ChatOrchestrator` consumes `ChatRequest` from `ai.requests.v1`.
 2. `RetrievalService` searches Qdrant through the Spring AI `VectorStore` (top-k 4, similarity threshold 0.45, query
    instruction for Qwen3-Embedding) and keeps the `source_id` of each document.
-3. `McpToolDefinitions` gets the tool definitions published by the MCP server (`tools/list`) through the Spring AI MCP
-   client, filtered by the allowlist (`ToolAllowlistConfig`, a `McpToolFilter`). The callbacks are wrapped in
+3. `McpToolDefinitions` asks every configured MCP server for its tools (`initialize` once, then `tools/list` on each
+   request) and keeps those in `app.tools.allowed`. Each server is asked on its own: one that is down or fails only
+   hides its own tools, and the model gets those of the servers that answered (none if no server answered). If two
+   servers publish the same name, the first configured one wins, as in tool-service. The definitions are wrapped in
    `DefinitionOnlyToolCallback`, which cannot execute anything.
 4. The prompt (`PromptTemplates.ANSWER_SYSTEM` with the retrieved context, plus the user question) is streamed through
    `ChatClient` on top of `OllamaChatModel`. `spring.ai.chat.client.tool-calling.enabled=false` makes `ChatClient`

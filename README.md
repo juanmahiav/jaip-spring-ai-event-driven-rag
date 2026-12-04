@@ -253,7 +253,7 @@ Compose keeps no Grafana volume: a changed password survives `stop` and `start`,
 
 | Control | Where |
 |---|---|
-| The model only sees allowlisted tools (`APP_TOOLS_ALLOWED`) | `ai-service` – `McpToolFilter` |
+| The model only sees allowlisted tools (`APP_TOOLS_ALLOWED`); an MCP server that is down hides only its own tools | `ai-service` – `McpToolDefinitions` |
 | Tools are never executed by `ai-service` (`spring.ai.chat.client.tool-calling.enabled=false`, definition-only callbacks) | `ai-service` |
 | Allowlist enforced again, undeclared arguments rejected, arguments validated against the tool's JSON schema | `tool-service` – `ToolPolicy` |
 | Domain rules (name length, order id format, maximum campaign budget) | `mcp-server` |

@@ -66,9 +66,11 @@ spring:
       client:
         name: ai-service
         type: SYNC
-        # Used for tools/list only. Initialised lazily so ai-service starts before the MCP server.
+        # tools/list only, by McpToolDefinitions. Initialised lazily so ai-service starts before the MCP server.
         initialized: false
         request-timeout: 30s
+        toolcallback:
+          enabled: false
         streamable-http:
           connections:
             business-tools:
