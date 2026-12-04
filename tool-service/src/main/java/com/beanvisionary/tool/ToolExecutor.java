@@ -69,6 +69,15 @@ public class ToolExecutor {
     public ToolResultEvent execute(ToolCallEvent call) {
         Optional<ToolResultEvent> previous = ledger.find(call);
         if (previous.isPresent()) {
+            if (!sameArguments(previous.get().args(), call.args())) {
+                // Replaying the recorded result would pair these arguments with the outcome of others (e.g. the
+                // campaign launched with another budget); running the tool would act twice for one request.
+                log.warn("Tool {} already ran for request {} with other arguments; rejected", call.tool(),
+                        call.requestId());
+                return audited(call, ToolPolicy.ARGUMENT_CONFLICT, ToolResultEvent.of(call, Status.REJECTED, null,
+                        "this request already ran " + call.tool() + " with other arguments "
+                                + ToolPolicy.withoutNulls(previous.get().args()), 0));
+            }
             log.info("Tool {} already executed for request {}; replaying its result", call.tool(), call.requestId());
             return audited(call, ToolPolicy.DUPLICATE, previous.get());
         }
@@ -135,6 +144,24 @@ public class ToolExecutor {
             ledger.record(call, result);
         }
         return audited(call, ToolPolicy.ALLOWED, result);
+    }
+
+    /**
+     * Same arguments as the recorded call, ignoring null values (omitted optional arguments) and the number type
+     * ({@code 250} and {@code 250.0} are the same budget).
+     */
+    static boolean sameArguments(Map<String, Object> recorded, Map<String, Object> proposed) {
+        return normalized(ToolPolicy.withoutNulls(recorded)).equals(normalized(ToolPolicy.withoutNulls(proposed)));
+    }
+
+    private static Object normalized(Object value) {
+        return switch (value) {
+            case Number n -> new java.math.BigDecimal(n.toString()).stripTrailingZeros();
+            case Map<?, ?> m -> m.entrySet().stream().filter(e -> e.getValue() != null).collect(Collectors.toMap(
+                    e -> String.valueOf(e.getKey()), e -> normalized(e.getValue())));
+            case List<?> l -> l.stream().map(ToolExecutor::normalized).toList();
+            case null, default -> value;
+        };
     }
 
     /** Safe to call again after a call that got no answer. */

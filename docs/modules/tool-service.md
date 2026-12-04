@@ -6,7 +6,10 @@ Port 8082. The only component that executes tools. It sits between the model's t
 
 1. `ToolCallConsumer` consumes `ToolCallEvent`s from `ai.tool.calls.v2`. If the tool already ran for this session,
    `requestId` and question, `ExecutionLedger` replays the recorded result (audited as `duplicate`) instead of running
-   it again. The same `requestId` in another session, or later with another question, is another request.
+   it again. If the arguments differ (the model was asked again after a lost acknowledgement and proposed other
+   values), the call is rejected (`argument_conflict`): neither run again nor answered with the result of other
+   arguments. Null values and number types (`250` / `250.0`) are ignored in the comparison. The same `requestId` in
+   another session, or later with another question, is another request.
 2. `McpToolGateway` finds the tool in the catalogs discovered with MCP `tools/list`: one catalog per configured server,
    cached for 60 s and refreshed when a name is unknown, so a server that is down does not hide the tools of the
    others. Clients are initialised lazily, so the service starts before the MCP server. A tool is reported unknown
@@ -79,8 +82,9 @@ timeout.
  "error":null,"latencyMs":55}
 ```
 
-Decisions: `allowed`, `unknown_tool`, `not_allowlisted`, `unexpected_arguments`, `schema_violation`, and two that are
-not policy rejections: `tool_server_unavailable` (discovery failed) and `duplicate` (result replayed).
+Decisions: `allowed`, `unknown_tool`, `not_allowlisted`, `unexpected_arguments`, `schema_violation`, and three that
+are not policy rejections: `tool_server_unavailable` (discovery failed), `duplicate` (result replayed) and
+`argument_conflict` (the tool already ran for the request with other arguments).
 
 ## Metrics
 

@@ -72,6 +72,38 @@ class ToolExecutorTest {
     }
 
     @Test
+    void aReplayWithOtherArgumentsIsAConflictNotTheRecordedResult() {
+        when(gateway.find("launchCampaign")).thenReturn(Optional.of(campaign));
+        when(gateway.call(any(), anyMap(), anyString())).thenReturn(ok("{\"campaignId\":\"cmp_250\"}"));
+        ToolCallEvent first = call("launchCampaign", Map.of("budget", 250));
+        ToolCallEvent reproposed = call("launchCampaign", Map.of("budget", 999));
+
+        executor.execute(first);
+        ToolResultEvent conflict = executor.execute(reproposed);
+        ToolResultEvent replay = executor.execute(call("launchCampaign", Map.of("budget", 250.0)));
+
+        assertThat(conflict.status()).isEqualTo(Status.REJECTED);
+        assertThat(conflict.error()).contains("other arguments").contains("250");
+        assertThat(conflict.result()).isEmpty();
+        verify(audit).record(eq(reproposed), eq(ToolPolicy.ARGUMENT_CONFLICT), any());
+        assertThat(replay.status()).isEqualTo(Status.SUCCESS);
+        assertThat(replay.result()).containsEntry("campaignId", "cmp_250");
+        verify(gateway, times(1)).call(any(), anyMap(), anyString());
+    }
+
+    @Test
+    void argumentsAreComparedWithoutNullsAndNumberTypes() {
+        Map<String, Object> withNull = new HashMap<>();
+        withNull.put("budget", 2500.0);
+        withNull.put("channel", null);
+
+        assertThat(ToolExecutor.sameArguments(Map.of("budget", 2500), withNull)).isTrue();
+        assertThat(ToolExecutor.sameArguments(Map.of("budget", 2500), Map.of("budget", 2500, "channel", "Facebook")))
+                .isFalse();
+        assertThat(ToolExecutor.sameArguments(Map.of("orderId", "A1234"), Map.of("orderId", "a1234"))).isFalse();
+    }
+
+    @Test
     void unknownToolsAreRejectedAndAudited() {
         when(gateway.find("deleteEverything")).thenReturn(Optional.empty());
         ToolCallEvent call = call("deleteEverything", Map.of());

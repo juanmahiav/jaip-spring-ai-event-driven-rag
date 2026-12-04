@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closed: only an explicit `match: false` clears a transaction, anything else is inconclusive).
 - **Delivery guarantees**: final answers and tool calls wait for the Kafka acknowledgement and are redelivered on
   failure; ai-service ignores requests it already answered and tool-service runs a tool at most once per request
-  (audited as `duplicate` on replay). Requests are identified by session and `requestId`; reusing an id in the same
+  (audited as `duplicate` on replay; a replay with other arguments is rejected as `argument_conflict`). Requests
+  are identified by session and `requestId`; reusing an id in the same
   session for a different question is rejected (`409 REJECTED_REQUEST_ID_REUSED`), and a malformed id with `400`
   instead of being replaced. `POST /api/chat` answers
   `504 UNCONFIRMED` when the broker did not acknowledge in time, so clients can retry with the same `requestId`, and

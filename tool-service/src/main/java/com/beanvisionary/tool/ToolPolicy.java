@@ -36,6 +36,11 @@ public class ToolPolicy {
     public static final String TOOL_SERVER_UNAVAILABLE = "tool_server_unavailable";
     /** Not a policy decision: the call was already executed for this request and its result is replayed. */
     public static final String DUPLICATE = "duplicate";
+    /**
+     * Not a policy decision: the tool already ran for this request with other arguments (the model was asked again
+     * and proposed different values). Neither executed nor answered with the recorded result.
+     */
+    public static final String ARGUMENT_CONFLICT = "argument_conflict";
 
     private final Set<String> allowed;
     private final JsonSchemaValidator validator;
