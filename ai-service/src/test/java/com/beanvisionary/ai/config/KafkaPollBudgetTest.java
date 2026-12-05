@@ -20,7 +20,7 @@ class KafkaPollBudgetTest {
 
     @Test
     void kafkaDefaultsDoNotFitAFiveMinuteChatTimeout() {
-        // The configuration before the fix: no consumer settings, so 500 records per poll within 5 minutes.
+        // No consumer settings: Kafka's default of 500 records per poll within 5 minutes.
         assertThatThrownBy(() -> new KafkaPollBudget(new KafkaProperties(), SERVERS, PAGES,
                         READ, MCP, CHAT, PUBLISH, BACKOFF))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("ai-service");

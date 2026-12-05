@@ -13,7 +13,7 @@ class PollBudgetTest {
 
     @Test
     void aTimeoutEqualToThePollIntervalDoesNotFit() {
-        // v0.3.0 before the fix: a 5 minute chat timeout plus retrieval, with Kafka's 5 minute default interval.
+        // A 5 minute chat timeout plus retrieval does not fit Kafka's 5 minute default interval.
         Duration record = Duration.ofMinutes(5).plusSeconds(1);
 
         assertThatThrownBy(() -> PollBudget.requireWithin("ai-service", 1, null, record))
