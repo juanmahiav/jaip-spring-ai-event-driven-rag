@@ -1,40 +1,149 @@
-server.port: 8080
+server:
+  port: ${SERVER_PORT:8080}
+
 spring:
+  application:
+    name: ai-service
+  http:
+    clients:
+      connect-timeout: 5s
+      # Large local models can take minutes to load on the first request.
+      read-timeout: ${OLLAMA_READ_TIMEOUT:5m}
   kafka:
-    bootstrap-servers: localhost:29092
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    # Kafka observations: listener/template timers and trace propagation through record headers
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
     consumer:
       group-id: ai-service
       auto-offset-reset: earliest
-      enable-auto-commit: true
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # One record per poll, and a poll interval longer than the slowest record (KafkaPollBudget checks it at
+      # startup): otherwise Kafka hands a record that is still being processed to the group again.
+      max-poll-records: 1
+      max-poll-interval: 15m
+      # Typed JSON with an explicit type-id mapping; only classes from the shared contract package are accepted.
+      # ErrorHandlingDeserializer turns a malformed record into a logged error instead of a poison pill.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
-        session.timeout.ms: 30000
-        heartbeat.interval.ms: 10000
-    template:
-      default-topic: ai.responses.v1
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        # 16 min, above max-poll-interval as Kafka asks: otherwise an idle connection to the group coordinator can be
+        # closed during a rebalance.
+        connections.max.idle.ms: 960000
+        spring.json.trusted.packages: com.beanvisionary.common
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
     producer:
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
       properties:
-        spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,chatrequest:com.beanvisionary.common.ChatRequest
+        # send() waits at most this long for broker metadata (counted by KafkaPollBudget).
+        max.block.ms: 10000
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
   ai:
+    chat:
+      client:
+        tool-calling:
+          # User-controlled tool execution: ChatClient returns the tool calls proposed by the model
+          # instead of running them. tool-service executes them asynchronously via Kafka.
+          enabled: false
     ollama:
-      base-url: http://localhost:11434
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
       chat:
-        options:
-          model: gpt-oss:120b-cloud
-        streaming: false
+        model: ${OLLAMA_CHAT_MODEL:gpt-oss:20b}
+        temperature: 0.2
       embedding:
-        options:
-          model: nomic-embed-text
+        # Multilingual default chosen with the RAG evaluation (eval/reports/latest.md).
+        model: ${OLLAMA_EMBEDDING_MODEL:qwen3-embedding:0.6b}
     vectorstore:
       qdrant:
-        host: localhost
-        port: 6334
-        collection-name: rag_docs
-        initialize-schema: true
+        host: ${QDRANT_HOST:localhost}
+        port: ${QDRANT_GRPC_PORT:6334}
+        # One collection per embedding model: vector sizes differ between models.
+        collection-name: ${QDRANT_COLLECTION:rag_docs_qwen3}
+        # vector-service owns the collection schema; ai-service only reads
+        initialize-schema: false
+    mcp:
+      client:
+        name: ai-service
+        type: SYNC
+        # tools/list only, by McpToolDefinitions. Initialised lazily so ai-service starts before the MCP server.
+        initialized: false
+        request-timeout: 30s
+        toolcallback:
+          enabled: false
+        streamable-http:
+          connections:
+            business-tools:
+              url: ${MCP_BASE_URL:http://localhost:8091}
+              endpoint: /mcp
+
 app:
-  cleanup:
-    interval-ms: 300000
-    expiration-time-ms: 3600000
-management.endpoints.web.exposure.include: health,info,prometheus
+  mcp:
+    # tools/list pages read per MCP server on each request; later pages are ignored, so a server that keeps returning
+    # a cursor cannot hold the listener beyond the poll budget (KafkaPollBudget counts every page).
+    max-tool-pages: 3
+  chat:
+    timeout: 5m
+    # Streamed text is sent to the client in chunks of about this many characters.
+    partial-chunk-chars: 64
+  rag:
+    top-k: 4
+    # Calibrated per embedding model with eval/run-eval.sh (0.45 for qwen3-embedding:0.6b).
+    similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.45}
+    # Query instruction recommended by the Qwen3-Embedding model card; set RAG_QUERY_PREFIX="" for other models.
+    query-prefix: "${RAG_QUERY_PREFIX:Instruct: Given a customer question, retrieve the company document that answers it\nQuery: }"
+  kafka:
+    # Final answers and tool calls wait this long for the broker acknowledgement before the listener fails and the
+    # input record is redelivered.
+    publish-timeout: 10s
+    retry:
+      # A failing record is tried this many times in all, pausing 2 s, 4 s, 8 s... (at most max-backoff) between
+      # attempts; then it gets a final failure answer instead of being skipped without one.
+      attempts: 4
+      initial-backoff: 2s
+      max-backoff: 10s
+  dedup:
+    # How long processed requestIds are remembered (duplicate requests and redelivered tool results are ignored).
+    ttl: 1h
+  tools:
+    # Only these MCP tools are offered to the model (tool-service enforces the same allowlist before executing).
+    allowed: ${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}
+
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Off by default (tests, plain local runs); docker/compose.yml turns it on and points it to Tempo.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # Prometheus scrapes /actuator/prometheus. Left on, the OpenTelemetry starter also pushes every metric over
+        # OTLP to localhost:4318, where nothing receives metrics (Tempo takes traces), and logs an error each minute.
+        enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[spring.kafka.listener]": true
+        "[spring.kafka.template]": true
+        "[gen_ai.client.operation]": true
+        "[db.vector.client.operation]": true
+        "[spring.ai.chat.client]": true
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

@@ -1,11 +1,78 @@
-server.port: 8083
-spring.kafka.bootstrap-servers: localhost:29092
-spring.kafka.consumer.group-id: edge-gateway
-spring.kafka.consumer.properties.spring.json.trusted.packages: "*"
-spring.kafka.consumer.value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
-spring.kafka.consumer.properties.spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse
-spring.kafka.producer.value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
-spring.kafka.producer.properties.spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,chatrequest:com.beanvisionary.common.ChatRequest
+server:
+  port: ${SERVER_PORT:8083}
 
-# CORS configuration for different environments
-# app.cors.allowed-origins: http://localhost:8000,http://127.0.0.1:8000,https://yourdomain.com
+spring:
+  application:
+    name: edge-gateway
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    # Kafka observations: listener/template timers and trace propagation through record headers
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
+    consumer:
+      group-id: edge-gateway
+      auto-offset-reset: earliest
+      # Typed JSON with an explicit type-id mapping; only classes from the shared contract package are accepted.
+      # ErrorHandlingDeserializer turns a malformed record into a logged error instead of a poison pill.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        spring.json.trusted.packages: com.beanvisionary.common
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
+    producer:
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        # send() blocks at most this long waiting for broker metadata; then the request is answered 503.
+        max.block.ms: 5000
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
+
+app:
+  chat:
+    # Input guardrail: longer queries are rejected before reaching the model.
+    max-query-length: ${APP_CHAT_MAX_QUERY_LENGTH:2000}
+    # Wait for the broker acknowledgement of a request; then it is answered 504 UNCONFIRMED.
+    send-timeout: 5s
+  dedup:
+    # How long the gateway remembers a request (its question and whether its final answer was forwarded).
+    ttl: 1h
+  cors:
+    # Extra origins allowed to call /api/** and open the WebSocket (the bundled UI is same-origin). No wildcards.
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:8000,http://127.0.0.1:8000}
+
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Off by default (tests, plain local runs); docker/compose.yml turns it on and points it to Tempo.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # Prometheus scrapes /actuator/prometheus. Left on, the OpenTelemetry starter also pushes every metric over
+        # OTLP to localhost:4318, where nothing receives metrics (Tempo takes traces), and logs an error each minute.
+        enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[spring.kafka.listener]": true
+        "[spring.kafka.template]": true
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

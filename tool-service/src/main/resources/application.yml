@@ -1,10 +1,108 @@
-server.port: 8082
+server:
+  port: ${SERVER_PORT:8082}
+
 spring:
+  application:
+    name: tool-service
   kafka:
-    bootstrap-servers: localhost:29092
-    consumer.group-id: tool-service
-    consumer.properties.spring.json.trusted.packages: "*"
-    producer.value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
-management.endpoints.web.exposure.include: health,info,prometheus
-mcp:
-  base-url: http://localhost:8091
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    # Kafka observations: listener/template timers and trace propagation through record headers
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
+    consumer:
+      group-id: tool-service
+      auto-offset-reset: earliest
+      # One record per poll, and a poll interval longer than the slowest record (KafkaPollBudget checks it at
+      # startup): otherwise Kafka hands a record that is still being processed to the group again.
+      max-poll-records: 1
+      max-poll-interval: 10m
+      # Typed JSON with an explicit type-id mapping; only classes from the shared contract package are accepted.
+      # ErrorHandlingDeserializer turns a malformed record into a logged error instead of a poison pill.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        # 11 min, above max-poll-interval as Kafka asks: otherwise an idle connection to the group coordinator can be
+        # closed during a rebalance.
+        connections.max.idle.ms: 660000
+        spring.json.trusted.packages: com.beanvisionary.common
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
+    producer:
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        # send() waits at most this long for broker metadata (counted by KafkaPollBudget).
+        max.block.ms: 10000
+        spring.json.type.mapping: chatrequest:com.beanvisionary.common.ChatRequest,chatresponse:com.beanvisionary.common.ChatResponse,toolcall:com.beanvisionary.common.ToolCallEvent,toolresult:com.beanvisionary.common.ToolResultEvent,toolaudit:com.beanvisionary.common.ToolAuditEvent
+  ai:
+    mcp:
+      client:
+        name: tool-service
+        type: SYNC
+        # Clients are initialised lazily by McpToolGateway so the service starts before the MCP server.
+        initialized: false
+        request-timeout: 30s
+        toolcallback:
+          enabled: false
+        streamable-http:
+          connections:
+            business-tools:
+              url: ${MCP_BASE_URL:http://localhost:8091}
+              endpoint: /mcp
+
+app:
+  mcp:
+    catalog-ttl: 60s
+    # tools/list pages read per MCP server; later pages are ignored, so a server that keeps returning a cursor cannot
+    # hold the listener beyond the poll budget (KafkaPollBudget counts every page).
+    max-tool-pages: 3
+  kafka:
+    # Results wait this long for the broker acknowledgement before the call record is redelivered.
+    publish-timeout: 10s
+  tools:
+    # A tool runs at most once per requestId within this window; duplicates get the recorded result.
+    idempotency-ttl: 24h
+    # Tools the model may execute. A tool published by the MCP server but not listed here is rejected and audited.
+    allowed: ${APP_TOOLS_ALLOWED:checkSanctionsList,lookupOrder,launchCampaign}
+    # A call that gets no answer is repeated with the same idempotency key, only for tools that are safe to repeat:
+    # read-only or idempotent per their MCP annotations, or listed here because the server runs them once per key.
+    call-attempts: 3
+    call-retry-backoff: 1s
+    idempotency-key-tools: launchCampaign
+
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Off by default (tests, plain local runs); docker/compose.yml turns it on and points it to Tempo.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # Prometheus scrapes /actuator/prometheus. Left on, the OpenTelemetry starter also pushes every metric over
+        # OTLP to localhost:4318, where nothing receives metrics (Tempo takes traces), and logs an error each minute.
+        enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[spring.kafka.listener]": true
+        "[spring.kafka.template]": true
+        "[mcp.tool.call]": true
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

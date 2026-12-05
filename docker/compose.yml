@@ -1,7 +1,32 @@
+# One-command stack: docker compose -f docker/compose.yml up -d --build
+#
+# Ollama runs on the host by default (GPU/Metal acceleration on macOS) and is reached through
+# host.docker.internal. To run it in a container instead, use the "ollama" profile and set
+# OLLAMA_BASE_URL=http://ollama:11434 (see docker/.env.example).
+#
+# Every port is bound to 127.0.0.1: the stack is a local demo with no authentication.
+#
+# Long-running services restart when they crash or are killed (restart: unless-stopped), and a stack that was running
+# when Docker stopped starts again with Docker. `docker compose stop` (or `down`) keeps it off across Docker restarts.
+# (restart: on-failure did not keep it off: on a Docker shutdown Kafka, Qdrant and the JVMs exit with 143 and Grafana
+# with 1, which Docker counts as failures, so all but Prometheus came back.) Kafka and the five Spring services have a
+# memory limit (mem_limit), so one JVM cannot starve the others or the Docker VM: without it each JVM sized its heap
+# from the whole VM. The services' heap is 60% of the limit (MaxRAMPercentage in their Dockerfiles); after start-up each
+# one uses about 40-140 MiB of heap and 70-110 MiB outside it.
+
+name: event-rag
+
 services:
+
+  # ---------------------------------------------------------------- infrastructure
+
   kafka:
-    image: apache/kafka:4.1.0
+    image: apache/kafka:4.4.0
+    restart: unless-stopped
+    mem_limit: 1g
     environment:
+      # The image defaults to a 1 GiB heap; a single demo broker needs far less.
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: controller,broker
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
@@ -9,38 +34,234 @@ services:
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
     ports:
-      - "9092:9092"
-      - "29092:29092"
+      - "127.0.0.1:29092:29092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 15s
 
   qdrant:
-    image: qdrant/qdrant:v1.13.0
-    ports: ["6333:6333","6334:6334"]
+    image: qdrant/qdrant:v1.18.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
     volumes:
       - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
-  prometheus:
-    image: prom/prometheus:v2.55.1
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:0.40.19
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports: ["9090:9090"]
+      - ollama_data:/root/.ollama
 
-  grafana:
-    image: grafana/grafana:11.1.3
-    ports: ["3000:3000"]
-    depends_on: [prometheus]
+  # ---------------------------------------------------------------- services
 
   mcp-server:
     build:
       context: ..
-      dockerfile: ./mcp-server/compose.yml
-    image: mcp-server:latest
-    container_name: mcp-server
-    ports: ["8091:8091"]
-    depends_on: [kafka]
+      dockerfile: mcp-server/Dockerfile
+    image: event-rag/mcp-server:dev
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      # Optional settings: passed only when set (defaults live in application.yml).
+      TRACING_SAMPLING_PROBABILITY:
+      TRACING_EXPORT_ENABLED: "true"
+      OTEL_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      APP_CAMPAIGNS_MAX_BUDGET: ${APP_CAMPAIGNS_MAX_BUDGET:-10000}
+      # Campaigns launched with an idempotency key; on a volume so they survive restarts.
+      APP_CAMPAIGNS_STORE: /data/campaigns.json
+    volumes:
+      - mcp_data:/data
+    ports:
+      - "127.0.0.1:8091:8091"
+
+  vector-service:
+    build:
+      context: ..
+      dockerfile: vector-service/Dockerfile
+    image: event-rag/vector-service:dev
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      # Optional settings: passed only when set (defaults live in application.yml).
+      OLLAMA_READ_TIMEOUT:
+      TRACING_SAMPLING_PROBABILITY:
+      TRACING_EXPORT_ENABLED: "true"
+      OTEL_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      QDRANT_HOST: qdrant
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-rag_docs_qwen3}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      qdrant:
+        condition: service_healthy
+
+  tool-service:
+    build:
+      context: ..
+      dockerfile: tool-service/Dockerfile
+    image: event-rag/tool-service:dev
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      # Optional settings: passed only when set (defaults live in application.yml).
+      APP_TOOLS_ALLOWED:
+      TRACING_SAMPLING_PROBABILITY:
+      TRACING_EXPORT_ENABLED: "true"
+      OTEL_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MCP_BASE_URL: http://mcp-server:8091
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mcp-server:
+        condition: service_healthy
+
+  ai-service:
+    build:
+      context: ..
+      dockerfile: ai-service/Dockerfile
+    image: event-rag/ai-service:dev
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      # Optional settings: passed only when set (defaults live in application.yml).
+      APP_TOOLS_ALLOWED:
+      RAG_QUERY_PREFIX:
+      OLLAMA_READ_TIMEOUT:
+      TRACING_SAMPLING_PROBABILITY:
+      TRACING_EXPORT_ENABLED: "true"
+      OTEL_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-gpt-oss:20b}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      QDRANT_HOST: qdrant
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-rag_docs_qwen3}
+      MCP_BASE_URL: http://mcp-server:8091
+      RAG_SIMILARITY_THRESHOLD:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      mcp-server:
+        condition: service_healthy
+      vector-service:
+        condition: service_healthy
+
+  edge-gateway:
+    build:
+      context: ..
+      dockerfile: edge-gateway/Dockerfile
+    image: event-rag/edge-gateway:dev
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      # Optional settings: passed only when set (defaults live in application.yml).
+      APP_CHAT_MAX_QUERY_LENGTH:
+      APP_CORS_ALLOWED_ORIGINS:
+      TRACING_SAMPLING_PROBABILITY:
+      TRACING_EXPORT_ENABLED: "true"
+      OTEL_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # Loads knowledge-base/documents.json into Qdrant once vector-service is up (re-runs are idempotent).
+  kb-seed:
+    image: curlimages/curl:8.17.0
+    volumes:
+      - ../knowledge-base:/kb:ro
+    command: ["-fsS", "--retry", "5", "--retry-all-errors", "-X", "POST", "http://vector-service:8081/vectors/upsert",
+              "-H", "Content-Type: application/json", "--data-binary", "@/kb/documents.json"]
+    restart: "no"
+    depends_on:
+      vector-service:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- observability
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --enable-feature=exemplar-storage
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  # No healthcheck: the image has no shell or HTTP client. It is ready when http://localhost:3200/ready answers "ready".
+  tempo:
+    image: grafana/tempo:2.10.0
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo.yml"]
+    volumes:
+      - ./tempo.yml:/etc/tempo.yml:ro
+    ports:
+      - "127.0.0.1:3200:3200"   # Tempo API (used by Grafana)
+      - "127.0.0.1:4318:4318"   # OTLP/HTTP, for services started on the host
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/event-rag.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_started
 
 volumes:
   qdrant_data: {}
+  mcp_data: {}
+  ollama_data: {}

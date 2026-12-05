@@ -1,13 +1,58 @@
-server.port: 8081
+server:
+  port: ${SERVER_PORT:8081}
+
 spring:
+  application:
+    name: vector-service
+  http:
+    clients:
+      connect-timeout: 5s
+      read-timeout: ${OLLAMA_READ_TIMEOUT:5m}
   ai:
     ollama:
-      base-url: http://localhost:11434
-      embedding.options.model: nomic-embed-text
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      embedding:
+        model: ${OLLAMA_EMBEDDING_MODEL:qwen3-embedding:0.6b}
     vectorstore:
       qdrant:
-        host: localhost
-        port: 6334
-        collection-name: rag_docs
+        host: ${QDRANT_HOST:localhost}
+        port: ${QDRANT_GRPC_PORT:6334}
+        collection-name: ${QDRANT_COLLECTION:rag_docs_qwen3}
+        # vector-service owns the collection schema (dimensions come from the embedding model)
         initialize-schema: true
-management.endpoints.web.exposure.include: health,info,prometheus
+
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Off by default (tests, plain local runs); docker/compose.yml turns it on and points it to Tempo.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # Prometheus scrapes /actuator/prometheus. Left on, the OpenTelemetry starter also pushes every metric over
+        # OTLP to localhost:4318, where nothing receives metrics (Tempo takes traces), and logs an error each minute.
+        enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[db.vector.client.operation]": true
+        "[gen_ai.client.operation]": true
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "doc:refund-policy",
+    "text": "Refund policy. Customers can request a full refund within 30 days of delivery. After 30 days only store credit is offered. Refunds go back to the original payment method and are processed in 5 business days. Opened bags of coffee can be refunded only if the product was defective.",
+    "metadata": { "title": "Refund policy", "category": "customer-service" }
+  },
+  {
+    "id": "doc:shipping-policy",
+    "text": "Shipping policy. Standard shipping takes 3 to 5 business days. Express shipping takes 1 to 2 business days and costs 15 dollars. Orders over 50 dollars ship for free with standard shipping. All orders ship from the Portland warehouse and there is no shipping on weekends.",
+    "metadata": { "title": "Shipping policy", "category": "customer-service" }
+  },
+  {
+    "id": "doc:order-statuses",
+    "text": "Order statuses. PENDING means the order was received but not paid yet. PAID means payment was captured. SHIPPED means the parcel left the warehouse and has a tracking number. DELIVERED means the carrier confirmed delivery. CANCELLED means the order will not be fulfilled. An order can be cancelled only while it is PENDING.",
+    "metadata": { "title": "Order statuses", "category": "operations" }
+  },
+  {
+    "id": "doc:sanctions-procedure",
+    "text": "Sanctions screening procedure. Every new business customer must be screened against the sanctions list before the first order is accepted. Screening is done with the checkSanctionsList tool. On a match the transaction is blocked and the compliance team must be notified within 24 hours. Possible false positives are reviewed by the compliance officer, never by the sales team.",
+    "metadata": { "title": "Sanctions screening procedure", "category": "compliance" }
+  },
+  {
+    "id": "doc:campaign-approval",
+    "text": "Marketing campaign approval policy. The marketing team can launch campaigns with a budget of up to 10,000 dollars on its own. Campaigns above 10,000 dollars require approval from the CFO. Supported channels are LinkedIn, Facebook and Google Ads. Every campaign must target an audience id defined in the CRM.",
+    "metadata": { "title": "Campaign approval policy", "category": "marketing" }
+  },
+  {
+    "id": "doc:subscription-plans",
+    "text": "Coffee subscription plans. The Basic plan costs 19 dollars per month and includes one 340 g bag. The Pro plan costs 35 dollars per month and includes two bags. Subscriptions can be paused for up to 3 months. Customers can cancel at any time before the billing date, which is the first day of each month.",
+    "metadata": { "title": "Subscription plans", "category": "product" }
+  },
+  {
+    "id": "doc:loyalty-program",
+    "text": "Loyalty program. Customers earn 1 point per dollar spent. 100 points can be exchanged for a 5 dollar voucher. Points expire 12 months after they were earned. Customers who earn more than 1,000 points in a calendar year reach the Gold tier, which includes free express shipping.",
+    "metadata": { "title": "Loyalty program", "category": "product" }
+  },
+  {
+    "id": "doc:wholesale-accounts",
+    "text": "Wholesale accounts for cafes and restaurants. The minimum order is 20 kg of coffee. Approved accounts get net-30 payment terms. Opening a wholesale account requires a tax id and a successful sanctions screening of the business.",
+    "metadata": { "title": "Wholesale accounts", "category": "sales" }
+  },
+  {
+    "id": "doc:support-hours",
+    "text": "Customer support hours. The support team is available Monday to Friday from 8:00 to 18:00 Pacific time through the help center chat. Tickets receive a first response within 1 business day. Urgent problems with an order in transit are handled by the phone line during the same hours.",
+    "metadata": { "title": "Support hours", "category": "customer-service" }
+  },
+  {
+    "id": "doc:data-retention",
+    "text": "Data retention policy. Customer and order data is kept for 5 years to meet tax obligations. Chat transcripts with the assistant are kept for 90 days. Requests to delete personal data are completed within 30 days, except for records that must be kept by law.",
+    "metadata": { "title": "Data retention policy", "category": "compliance" }
+  },
+  {
+    "id": "doc:coffee-origins",
+    "text": "Coffee origins. The single-origin range includes beans from Huila in Colombia, Yirgacheffe in Ethiopia and Antigua in Guatemala. All coffee is roasted every Monday in small batches and shipped within 48 hours of roasting.",
+    "metadata": { "title": "Coffee origins", "category": "product" }
+  },
+  {
+    "id": "doc:brewing-guide",
+    "text": "Brewing guide. For pour-over use a ratio of 1 gram of coffee to 16 grams of water, water between 92 and 96 degrees Celsius and a medium-fine grind. For espresso use 18 g of coffee to get 36 g of espresso in 25 to 30 seconds.",
+    "metadata": { "title": "Brewing guide", "category": "product" }
+  },
+  {
+    "id": "doc:allergens",
+    "text": "Allergen information. Coffee beans are naturally free of dairy and gluten. The roasting facility also processes hazelnut flavoring for the flavored range, so cross-contact with tree nuts is possible. Flavored coffees contain natural flavors only.",
+    "metadata": { "title": "Allergen information", "category": "product" }
+  },
+  {
+    "id": "doc:qdrant",
+    "text": "Qdrant is the vector database used by the assistant for semantic search and retrieval. It stores vectors together with metadata, and supports filtering and payloads. Documents are embedded with an Ollama embedding model before they are stored.",
+    "metadata": { "title": "Qdrant in the assistant", "category": "platform" }
+  }
+]

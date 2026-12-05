@@ -1,174 +1,82 @@
-# AI Service
+# ai-service
 
-## Overview
-The AI Service processes natural language queries using Retrieval-Augmented Generation (RAG) with streaming response capabilities. It integrates with Ollama (including cloud models) for language model inference, Qdrant for vector searches, and Apache Kafka to enable event-driven communication with other services. The service features custom streaming implementation and confidence-based tool result processing.
+Port 8080. Answers chat requests with RAG and decides, through the model, whether a tool is needed. It never executes
+tools itself.
 
-## Key Responsibilities
-• Consume user queries from Kafka (`ai.requests.v1`)
-• Perform vector searches in Qdrant to retrieve relevant context
-• Generate streaming responses using Ollama models (local or cloud)
-• Detect when a tool call is needed and send requests to the Tool Service via Kafka
-• Process tool results with confidence scoring and duplicate prevention
-• Provide real-time streaming responses via custom Ollama integration
+## Flow
 
-## Architecture
-The service operates using an event-driven architecture with streaming capabilities:
-1. **Query Ingestion**: Listens to `ai.requests.v1` for incoming user queries.
-2. **Context Retrieval**: Leverages Qdrant to retrieve relevant documents.
-3. **Streaming LLM Processing**: Uses custom Ollama streaming service to generate real-time responses.
-4. **Tool Detection**: Analyzes responses for tool call requirements and forwards to `ai.tool.calls.v1`.
-5. **Confidence-Based Result Processing**: Handles multiple tool results by selecting the highest confidence response.
-6. **Response Generation**: Delivers either direct streaming responses or processes tool results for final answers.
+1. `ChatOrchestrator` consumes `ChatRequest` from `ai.requests.v1`.
+2. `RetrievalService` searches Qdrant through the Spring AI `VectorStore` (top-k 4, similarity threshold 0.45, query
+   instruction for Qwen3-Embedding) and keeps the `source_id` of each document.
+3. `McpToolDefinitions` asks every configured MCP server for its tools (`initialize` once, then `tools/list` on each
+   request) and keeps those in `app.tools.allowed`. Each server is asked on its own: one that is down or fails only
+   hides its own tools, and the model gets those of the servers that answered (none if no server answered). If two
+   servers publish the same name, the first configured one wins, as in tool-service. The definitions are wrapped in
+   `DefinitionOnlyToolCallback`, which cannot execute anything.
+4. The prompt (`PromptTemplates.ANSWER_SYSTEM` with the retrieved context, plus the user question) is streamed through
+   `ChatClient` on top of `OllamaChatModel`. `spring.ai.chat.client.tool-calling.enabled=false` makes `ChatClient`
+   return the tool calls proposed by the model instead of executing them.
+5. Streamed text is published as partial `ChatResponse`s (`kind=PARTIAL`, chunks of about 64 characters) on
+   `ai.responses.v1`. The model streams on a Reactor thread; each chunk is handled inside the Kafka listener's
+   observation, so the partial answers belong to the request's trace like the final one. Chunks are not
+   acknowledged: one that cannot be sent is logged and skipped, since the final answer carries the whole text.
+6. If the model proposed a tool, a `ToolCallEvent` (with user, session, question and sources) is published on
+   `ai.tool.calls.v2`. Otherwise the final `ChatResponse` is published with the citations.
+7. `ToolResultListener` consumes `ToolResultEvent`s from `ai.tool.results.v2` and `ToolAnswerComposer` writes the
+   final answer:
+   - `checkSanctionsList`: fixed template, the model is not involved;
+   - other successful tools: second model pass with `PromptTemplates.TOOL_ANSWER_*` and no tools;
+   - rejected or failed calls: plain explanation.
+   The sanctions verdict fails closed: only `match: false` clears a transaction; a missing or malformed result is
+   reported as inconclusive and a failed check as not completed.
+8. Final answers and tool calls wait for the Kafka acknowledgement (`app.kafka.publish-timeout`); if it does not
+   arrive the listener fails and the record is redelivered. Requests and tool results are marked as processed
+   (`ProcessedRequests`, one hour, keyed by session, `requestId` and question) only after that acknowledgement, so
+   redeliveries and client retries with the same session, `requestId` and question are ignored once answered, and
+   failed publications are retried. A model failure is answered
+   with an apology (`outcome=model_error`), which is final like any other answer: the user asks again with a new
+   `requestId` (the UI does this for every question). The same `requestId` in another
+   session is another request. A processed `requestId` sent again in the same session with a different question is
+   not ignored silently: it gets an explicit rejection (the gateway normally rejects it first with `409`), published
+   with `kind=REJECTED`. A rejection is not a final answer: after a gateway restart that forgot the original claim,
+   the answer of the question first accepted under that id (e.g. a tool result still on its way) still reaches the
+   client.
+   An acknowledgement that arrives after `app.kafka.publish-timeout` makes the record look failed, so the answer can
+   be published twice; the gateway forwards only the first final answer of a request.
+9. A record whose listener keeps failing is tried four times in all (`app.kafka.retry.*`), with a pause of 2, 4 and
+   8 s between attempts; a chat request runs the model again on each attempt. Then `FailedRecordAnswerer` publishes a
+   final answer instead of skipping the record silently: an apology for a chat request (it may already have proposed
+   a tool call, so it asks to check before repeating an action), or the tool result rendered without the model.
+   When Kafka itself is failing that publication fails too, and the record is only logged.
 
 ## Configuration
-The service is configured using the `application.yml` file:
-```yaml
-server.port: 8080
-spring:
-  kafka:
-    bootstrap-servers: localhost:29092
-    consumer:
-      group-id: ai-service
-      auto-offset-reset: earliest
-      enable-auto-commit: true
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      properties:
-        session.timeout.ms: 30000
-        heartbeat.interval.ms: 10000
-    template:
-      default-topic: ai.responses.v1
-    producer:
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
-      properties:
-        spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,chatrequest:com.beanvisionary.common.ChatRequest
-  ai:
-    ollama:
-      base-url: http://localhost:11434
-      chat:
-        options:
-          model: gpt-oss:120b-cloud
-        streaming: false
-      embedding:
-        options:
-          model: nomic-embed-text
-    vectorstore:
-      qdrant:
-        host: localhost
-        port: 6334
-        collection-name: rag_docs
-        initialize-schema: true
-```
 
-## Dependencies
-- Spring Boot
-- Spring AI (Ollama, Qdrant)
-- Spring Kafka
-- Micrometer (Prometheus)
-- Jackson (JSON processing)
-- WebClient (for HTTP calls)
+| Property | Default |
+|---|---|
+| `spring.ai.ollama.chat.model` | `${OLLAMA_CHAT_MODEL:gpt-oss:20b}` |
+| `spring.ai.ollama.embedding.model` | `${OLLAMA_EMBEDDING_MODEL:qwen3-embedding:0.6b}` |
+| `spring.ai.vectorstore.qdrant.collection-name` | `${QDRANT_COLLECTION:rag_docs_qwen3}` (schema owned by vector-service) |
+| `app.rag.top-k` / `similarity-threshold` / `query-prefix` | `4` / `0.45` / Qwen3 instruction |
+| `app.tools.allowed` | `checkSanctionsList,lookupOrder,launchCampaign` |
+| `spring.ai.mcp.client.request-timeout` / `app.mcp.max-tool-pages` | `30s` / `3` (`tools/list` pages per server) |
+| `app.chat.timeout` / `partial-chunk-chars` | `5m` / `64` |
+| `app.kafka.retry.attempts` / `initial-backoff` / `max-backoff` | `4` / `2s` / `10s` |
+| `spring.kafka.consumer.max-poll-records` / `max-poll-interval` | `1` / `15m` |
+| `spring.kafka.consumer.properties.connections.max.idle.ms` | `960000` (above the poll interval) |
+| `spring.http.clients.read-timeout` | `${OLLAMA_READ_TIMEOUT:5m}` |
 
-## Main Components
+Kafka takes a partition away from a consumer that does not poll again within `max-poll-interval`, and delivers the
+records of that poll again, also those that were completed. Each poll therefore returns one record, and
+`KafkaPollBudget` fails startup unless the slowest request fits the interval: the embedding call, the MCP discovery
+(`initialize` and up to `app.mcp.max-tool-pages` pages of `tools/list` for every server; later pages are ignored), the
+model stream (`app.chat.timeout`) and the publication, each bounded by its timeout, plus the retry pause or the failure
+answer that may follow in the same poll (12 min 50 s with the defaults). A longer `OLLAMA_READ_TIMEOUT` or chat timeout,
+or more MCP servers, needs a longer interval. The Qdrant search has no timeout of its own. The check reads the settings
+the Kafka clients are built with, so an override under `spring.kafka.properties` or `spring.kafka.consumer.properties` /
+`producer.properties` (e.g. `max.poll.interval.ms`, `max.block.ms`) counts.
 
-### CustomOllamaService.java
-**New in v0.2.0**: Custom streaming service that provides enhanced Ollama integration:
-- Implements streaming responses with real-time token delivery
-- Supports cloud models (e.g., gpt-oss:120b-cloud)
-- Handles tool call detection and parsing
-- Provides robust error handling and fallback mechanisms
-- Bypasses Spring AI's default streaming for better control
+## Metrics
 
-### CustomChatModelAdapter.java
-**New in v0.2.0**: Adapter that integrates CustomOllamaService with Spring AI's ChatClient:
-- Bridges custom streaming implementation with Spring AI interfaces
-- Enables use of custom Ollama service in standard Spring AI workflows
-
-### AiConsumer.java
-Handles incoming queries from Kafka with enhanced streaming capabilities:
-- Listens to `ai.requests.v1`
-- Performs vector search with Qdrant
-- Uses CustomOllamaService for streaming responses
-- Implements comprehensive error handling with fallback responses
-- Sends real-time streaming responses to Kafka
-
-### ToolResultConsumer.java
-Processes tool results with confidence-based selection:
-- Listens to `ai.tool.results.v1`
-- Implements confidence scoring to select the best tool result
-- Prevents duplicate processing while allowing better results
-- Stores request context for proper response routing
-- Generates deterministic responses based on tool type
-- Sends final response to `ai.responses.v1`
-
-### TopicsConfig.java
-**New in v0.2.0**: Centralizes Kafka topic configuration and constants.
-
-### AiConfig.java
-Configures the ChatClient with custom Ollama service integration:
-- Creates ChatClient using CustomChatModelAdapter
-- Integrates custom streaming implementation with Spring AI
-
-### KafkaConfig.java
-Enhanced Kafka configuration with improved serialization:
-- Configures ObjectMapper with JavaTimeModule for Instant support
-- Implements custom Unix timestamp deserializer
-- Provides enhanced JSON message conversion
-
-## Key Features
-
-### Streaming Responses
-- **Real-time streaming**: Responses are streamed token-by-token as they're generated
-- **Custom implementation**: Bypasses Spring AI's default streaming for better control
-- **Cloud model support**: Works with both local and cloud Ollama models
-- **Error resilience**: Graceful handling of streaming interruptions
-
-### Confidence-Based Tool Result Processing
-- **Smart result selection**: Chooses the best tool result based on confidence scores
-- **Duplicate prevention**: Avoids processing redundant tool executions
-- **Result quality optimization**: Prioritizes higher confidence responses
-- **Deterministic responses**: Generates consistent responses based on tool type
-
-### Enhanced Error Handling
-- **Graceful degradation**: Provides meaningful error responses when services fail
-- **Fallback mechanisms**: Multiple layers of error recovery
-- **Comprehensive logging**: Detailed logging for debugging and monitoring
-
-## Example Flow
-1. User sends a query to `ai.requests.v1`
-2. AI Service retrieves context from Qdrant
-3. CustomOllamaService generates streaming response:
-   - If it's a direct answer, streaming tokens are sent to `ai.responses.v1`
-   - If it's a tool call, the request is sent to `ai.tool.calls.v1`
-4. Tool Service executes the tool and sends result to `ai.tool.results.v1`
-5. AI Service processes the result with confidence scoring and sends final answer to `ai.responses.v1`
-
-## Testing
-To test the service:
-1. Ensure Kafka, Qdrant, and Ollama are running
-2. Start the AI Service
-3. Send a test query to `ai.requests.v1`:
-```json
-{
-  "requestId": "test-1",
-  "userId": "user-1",
-  "sessionId": "session-1",
-  "query": "What is Qdrant?",
-  "metadata": {},
-  "ts": "2025-10-05T00:00:00Z"
-}
-```
-4. Monitor `ai.responses.v1` for streaming responses (prefixed with `[partial]` for streaming tokens)
-
-## Tool Call Testing
-To test tool functionality:
-```json
-{
-  "requestId": "test-tool-1",
-  "userId": "user-1", 
-  "sessionId": "session-1",
-  "query": "I need to check if customer John Danger is on our sanctions list",
-  "metadata": {},
-  "ts": "2025-10-05T00:00:00Z"
-}
-```
-This should trigger the `checkSanctionsList` tool and return a confidence-scored result.
+`ai_chat_requests_total{outcome=answered|tool_call|model_error}`, plus the Spring AI observations
+(`gen_ai_client_operation_seconds`, `gen_ai_client_token_usage_total`, `spring_ai_chat_client_seconds`,
+`db_vector_client_operation_seconds`) and the Kafka listener/template timers.

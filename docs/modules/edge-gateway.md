@@ -1,258 +1,73 @@
-# Edge Gateway
+# edge-gateway
 
-## Overview
-The Edge Gateway serves as the primary entry point for client applications to interact with the AI system. It provides HTTP REST endpoints for chat ingestion and WebSocket/SockJS endpoints for real-time streaming responses. The service acts as a bridge between client applications and the event-driven microservices architecture.
+Port 8083. Entry point for clients: accepts chat requests over REST, publishes them to Kafka and pushes the answers to
+the browser over STOMP/WebSocket. It also serves the demo UI at `/`.
 
-## Key Responsibilities
-• Accept chat requests via HTTP REST API
-• Publish chat requests to Kafka for asynchronous processing
-• Provide WebSocket endpoints for real-time response streaming
-• Forward AI responses from Kafka to connected WebSocket clients
-• Handle CORS configuration for web client integration
-• Manage session-based response routing
+## API
 
-## Architecture
-The service operates as a gateway with dual communication patterns:
-1. **HTTP Ingestion**: Accepts REST requests and converts them to Kafka events
-2. **WebSocket Streaming**: Provides real-time bidirectional communication with clients
-3. **Event Forwarding**: Consumes AI responses from Kafka and forwards them to appropriate WebSocket clients
-4. **Session Management**: Routes responses to specific client sessions via topic-based subscriptions
+`POST /api/chat`
 
-## Configuration
-The service is configured using the `application.yml` file:
-```yaml
-server.port: 8083
-spring:
-  kafka:
-    bootstrap-servers: localhost:29092
-    consumer:
-      group-id: edge-gateway
-      properties:
-        spring.json.trusted.packages: "*"
-      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
-      properties:
-        spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse
-    producer:
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
-      properties:
-        spring.json.type.mapping: chatresponse:com.beanvisionary.common.ChatResponse,chatrequest:com.beanvisionary.common.ChatRequest
-```
-
-## Dependencies
-- Spring Boot
-- Spring Web
-- Spring WebSocket
-- Spring Kafka
-- Spring Messaging (STOMP)
-- Jackson (JSON processing)
-- Common (internal module with shared classes)
-
-## Main Components
-
-### ChatIngestController.java
-Handles HTTP chat request ingestion:
-- Maps `/api/chat` endpoint for POST requests
-- Converts HTTP requests to ChatRequest Kafka events
-- Provides request validation and ID generation
-- Implements CORS support for web clients
-- Returns ingestion status and WebSocket subscription information
-
-### ResponseConsumer.java
-Processes AI responses from Kafka and forwards to WebSocket clients:
-- Listens to `ai.responses.v1` Kafka topic
-- Routes responses to session-specific WebSocket topics
-- Supports both streaming and final responses
-- Maintains client session mapping
-
-### WebSocketConfig.java
-Configures WebSocket and SockJS endpoints:
-- **Native WebSocket**: `/ws` endpoint for modern browsers
-- **SockJS Fallback**: `/ws-sockjs` endpoint with fallback mechanisms
-- **STOMP Protocol**: Message broker configuration for topic-based subscriptions
-- **Cross-origin support**: Allows connections from configured origins
-
-### CorsConfig.java
-Configures Cross-Origin Resource Sharing (CORS):
-- Allows specific origins (localhost:8000, 127.0.0.1:8000)
-- Supports GET, POST, and OPTIONS methods
-- Configures allowed headers for API requests
-- Sets appropriate cache timing for preflight requests
-
-### EdgeGatewayApplication.java
-Main application class that bootstraps the Spring Boot application.
-
-## API Endpoints
-
-### Chat Ingestion
-```http
-POST /api/chat
-Content-Type: application/json
-Origin: http://localhost:8000
-
-{
-  "requestId": "optional-custom-id",
-  "userId": "user-123",
-  "sessionId": "session-456", 
-  "query": "What is Qdrant and how does it help with RAG?",
-  "metadata": {
-    "source": "web-client",
-    "timestamp": "2025-10-05T10:30:00Z"
-  }
-}
-```
-
-**Response**:
 ```json
-{
-  "requestId": "generated-or-provided-id",
-  "sessionId": "session-456",
-  "subscription": "/topic/replies.session-456",
-  "status": "QUEUED"
-}
+{ "requestId": "optional", "userId": "u1", "sessionId": "demo", "query": "How many days do I have to get a full refund?", "metadata": {} }
 ```
 
-**Status Values**:
-- `QUEUED`: Request successfully queued for processing
-- `REJECTED_EMPTY_QUERY`: Request rejected due to empty or missing query
+| Status | Body `status` | When |
+|---|---|---|
+| 202 | `QUEUED` | published on `ai.requests.v1` |
+| 200 | `ANSWERED` | a retry of a request that was already answered: `answer` holds its final `ChatResponse`, nothing is published |
+| 400 | `REJECTED_EMPTY_QUERY` / `REJECTED_QUERY_TOO_LONG` | empty query or longer than `APP_CHAT_MAX_QUERY_LENGTH` (2000) |
+| 400 | `REJECTED_INVALID_SESSION_ID` / `REJECTED_INVALID_REQUEST_ID` | an id is present but does not match `[a-zA-Z0-9_-]{1,64}` |
+| 409 | `REJECTED_REQUEST_ID_REUSED` | the `requestId` was already used in this session for a different question |
+| 503 | `UNAVAILABLE` | not published: Kafka rejected the record, or no broker answered within 5 s (`max.block.ms`) |
+| 504 | `UNCONFIRMED` | no acknowledgement within 5 s, or the wait was interrupted (shutdown); the request may still be processed |
 
-## WebSocket Endpoints
+After a `504`, retry with the same `requestId`, session and question. If the request was answered in the meantime (for
+example while the client was disconnected from the WebSocket), the retry gets the answer back with `200 ANSWERED`
+instead of waiting for a reply that will not come. What protects a retry (or a Kafka redelivery):
 
-### Native WebSocket
-```javascript
-const ws = new WebSocket('ws://localhost:8083/ws');
-```
+- ai-service ignores a request it already answered (`ProcessedRequests`, 1 h);
+- tool-service replays a tool it already ran for the request instead of calling it again (`ExecutionLedger`, 24 h);
+- `launchCampaign`, the only tool with a side effect, receives an idempotency key
+  (`<sessionId>/<requestId>/<tool>/<question hash>`) in the MCP request `_meta` and records campaigns by key in a file
+  on a Docker volume, so it schedules one campaign per request even after tool-service or mcp-server restarts.
 
-### SockJS Fallback
-```javascript
-const socket = new SockJS('http://localhost:8083/ws-sockjs');
-```
+The question is part of the tool-service and MCP keys because the gateway and ai-service forget a `requestId` after
+an hour: a `requestId` reused later for another question is a new request, not a replay of the first one.
 
-### STOMP Integration
-```javascript
-const stompClient = Stomp.over(socket);
-stompClient.connect({}, function(frame) {
-    stompClient.subscribe('/topic/replies.session-456', function(message) {
-        const response = JSON.parse(message.body);
-        console.log('Received:', response);
-    });
-});
-```
+Limits: the registries of ai-service, tool-service and the gateway are in memory and per instance. After an ai-service
+restart a retried request is processed again (the gateway still forwards one final answer per request, and no second
+campaign is scheduled); after a tool-service restart a read-only tool may run again.
 
-## Message Flow
+Request ids are scoped by session: the same `requestId` sent from two sessions is two requests. Within a session the
+gateway remembers which question each id was used for and its final answer once forwarded (`RequestTracker`,
+`app.dedup.ttl`, 1 h after its last use): a retry of the same question is published again, or answered with the stored
+answer if there is one, while the same id with a different question gets `409`. An answer that arrives after a gateway
+restart, for a request claimed before it, is not stored (the gateway cannot tell which question it answers): it is
+still forwarded once, but a later retry is published again.
 
-### Request Processing Flow
-1. Client sends HTTP POST to `/api/chat`
-2. Edge Gateway validates and enriches the request
-3. Request is published to `ai.requests.v1` Kafka topic
-4. AI Service processes the request asynchronously
-5. Response is published to `ai.responses.v1` Kafka topic
-6. Edge Gateway forwards response to appropriate WebSocket topic
-7. Connected clients receive real-time responses
+The response includes `subscription`, the WebSocket topic `/topic/replies.{sessionId}`. Session and request ids must
+match `[a-zA-Z0-9_-]{1,64}`. A missing `requestId` is generated and a missing `sessionId` is `default`; an id that is
+present but malformed is rejected with `400`, not replaced, so a retry keeps its `requestId` and the answer goes to the
+topic the client subscribed to.
 
-### Session-Based Routing
-- Each client session gets a unique WebSocket topic: `/topic/replies.{sessionId}`
-- Responses are routed based on the original request's sessionId
-- Multiple clients can connect to the same session topic
-- Default session "default" is used if no sessionId is provided
+## WebSocket
 
-## Enhanced Features
+STOMP endpoints `/ws` and `/ws-sockjs` (SockJS). `ResponseConsumer` forwards each `ChatResponse` from `ai.responses.v1`
+to the session topic. `kind` says what each message is: `PARTIAL` chunks contain only new text (after a `[partial]`
+prefix kept for older clients), the `FINAL` message has the full answer, `toolCalls` and `citations`, and `REJECTED`
+says the `requestId` is already bound to another question. Consumers classify by `kind`, never by the text, so an answer
+may start with `[partial]`; a message without `kind` (older services) is classified by the prefix. Every message carries
+its `requestId`, so a client with several questions in flight routes each reply to its question. The bundled UI creates
+a `requestId` per question (`crypto.randomUUID`, or random bytes outside a secure context), shows one answer card per
+request and offers a retry after a `504` or `503`. The card keeps the session and user it was sent with, and its Retry
+button is enabled only while the page is subscribed to that session, so a retry is always the same request and its
+answer is delivered where the card listens.
 
-### Real-Time Streaming Support
-- **Streaming Responses**: Supports real-time token-by-token streaming from AI service
-- **Partial Messages**: Handles `[partial]` prefixed streaming tokens
-- **Final Responses**: Delivers complete responses when processing is finished
-- **Multiple Response Types**: Supports both tool-based and direct AI responses
+ai-service publishes at least once: if a broker acknowledgement arrives after it stopped waiting, the input is
+redelivered and the final answer is published again. The gateway forwards the final answer of a request (session and
+`requestId`) once, and drops later copies and partial chunks that arrive after it (counter
+`gateway_responses_dropped_total`). A `REJECTED` message is always forwarded and does not complete the request, so it
+cannot hide the answer of the question first accepted under that id.
 
-### CORS Configuration
-- **Flexible Origins**: Configurable allowed origins for web client integration
-- **Method Support**: GET, POST, and OPTIONS for preflight requests
-- **Header Management**: Supports Content-Type, Authorization, and Accept headers
-- **Credential Handling**: Configurable credential support (disabled by default)
-
-### Error Handling
-- **Request Validation**: Validates required fields before processing
-- **Kafka Integration**: Robust error handling for message publishing
-- **WebSocket Management**: Graceful handling of client disconnections
-- **Debug Logging**: Comprehensive logging for troubleshooting
-
-## Integration with Other Services
-
-The Edge Gateway integrates with:
-- **AI Service**: Receives responses via Kafka for forwarding to clients
-- **Kafka**: Message broker for asynchronous request/response handling
-- **Web Clients**: Direct HTTP and WebSocket integration
-- **Vector Service**: Indirect integration through AI Service for RAG functionality
-- **Tool Services**: Indirect integration for tool-based responses
-
-## Testing
-
-### HTTP API Testing
-```bash
-curl -X POST http://localhost:8083/api/chat \
-  -H "Content-Type: application/json" \
-  -H "Origin: http://localhost:8000" \
-  -d '{
-    "userId": "test-user",
-    "sessionId": "test-session",
-    "query": "What is vector search?",
-    "metadata": {"source": "curl-test"}
-  }'
-```
-
-### WebSocket Testing
-```javascript
-const socket = new SockJS('http://localhost:8083/ws-sockjs');
-const stompClient = Stomp.over(socket);
-
-stompClient.connect({}, function(frame) {
-    console.log('Connected:', frame);
-    
-    stompClient.subscribe('/topic/replies.test-session', function(message) {
-        const data = JSON.parse(message.body);
-        console.log('Response:', data);
-    });
-    
-    fetch('http://localhost:8083/api/chat', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-            userId: 'test-user',
-            sessionId: 'test-session',
-            query: 'Hello AI!'
-        })
-    });
-});
-```
-
-## Monitoring and Observability
-
-### Health Checks
-- Standard Spring Boot actuator endpoints available
-- WebSocket connection health monitoring
-- Kafka producer/consumer health status
-
-### Performance Metrics
-- HTTP request/response times
-- WebSocket connection counts
-- Kafka message throughput
-- Session-based routing efficiency
-
-### Debug Features
-- **Console Logging**: Detailed debug output for request processing
-- **Message Tracing**: Full request/response cycle tracking
-- **Error Logging**: Comprehensive error reporting with stack traces
-- **Connection Monitoring**: WebSocket connection state tracking
-
-## Deployment Considerations
-
-### Client Integration
-- **CORS Configuration**: Update allowed origins for production domains
-- **WebSocket Support**: Ensure proxy/load balancer supports WebSocket upgrades
-- **Session Management**: Consider session persistence for high availability
-- **Rate Limiting**: Implement rate limiting for production use
-
-### Scalability
-- **Horizontal Scaling**: Multiple gateway instances can run concurrently
-- **Session Affinity**: Consider sticky sessions for WebSocket connections
-- **Load Balancing**: WebSocket-aware load balancing required
-- **Message Delivery**: Kafka ensures reliable message delivery across instances
+Same-origin connections are always allowed; other origins must be listed in `APP_CORS_ALLOWED_ORIGINS`, which is also
+registered as the CORS configuration of `/api/**` in Spring MVC (`CorsConfig`). No wildcards.

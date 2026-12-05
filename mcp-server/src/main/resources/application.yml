@@ -1,6 +1,64 @@
-server.port: 8091
-management.endpoints.web.exposure.include: health,info,prometheus
-error:
-  include-message: always
-  include-exception: true
-  include-stacktrace: always
+server:
+  port: ${SERVER_PORT:8091}
+
+spring:
+  application:
+    name: mcp-server
+  ai:
+    mcp:
+      server:
+        name: beanvisionary-business-tools
+        version: "@project.version@"
+        type: SYNC
+        # Streamable HTTP (MCP spec 2025-03-26+). Endpoint: POST/GET /mcp
+        protocol: STREAMABLE
+        instructions: >
+          Business tools for compliance screening (checkSanctionsList), order lookup (lookupOrder)
+          and marketing campaigns (launchCampaign).
+        capabilities:
+          tool: true
+          resource: false
+          prompt: false
+          completion: false
+        streamable-http:
+          mcp-endpoint: /mcp
+
+app:
+  campaigns:
+    max-budget: ${APP_CAMPAIGNS_MAX_BUDGET:10000}
+    # Campaigns launched with an idempotency key (JSON file, replaced atomically). A Docker volume in compose.
+    store: ${APP_CAMPAIGNS_STORE:data/campaigns.json}
+
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Off by default (tests, plain local runs); docker/compose.yml turns it on and points it to Tempo.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # Prometheus scrapes /actuator/prometheus. Left on, the OpenTelemetry starter also pushes every metric over
+        # OTLP to localhost:4318, where nothing receives metrics (Tempo takes traces), and logs an error each minute.
+        enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        "[http.server.requests]": true
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

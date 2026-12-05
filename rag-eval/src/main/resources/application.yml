@@ -1,0 +1,59 @@
+spring:
+  application:
+    name: rag-eval
+  main:
+    web-application-type: none
+  http:
+    clients:
+      read-timeout: 5m
+  ai:
+    chat:
+      client:
+        tool-calling:
+          # The evaluation offers no tools; never try to execute a hallucinated tool call.
+          enabled: false
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        model: ${OLLAMA_CHAT_MODEL:gpt-oss:20b}
+        temperature: 0.2
+      embedding:
+        model: nomic-embed-text
+
+logging:
+  level:
+    root: warn
+    com.beanvisionary.eval: info
+
+eval:
+  corpus: knowledge-base/documents.json
+  questions: eval/questions.json
+  output-dir: eval/reports
+  top-k: 4
+  qdrant-host: ${QDRANT_HOST:localhost}
+  qdrant-port: ${QDRANT_GRPC_PORT:6334}
+  # Prefixes follow each model card's retrieval instructions.
+  variants:
+    - name: nomic-embed-text (no prefix, v0.2.0 default)
+      model: nomic-embed-text
+    - name: nomic-embed-text
+      model: nomic-embed-text
+      query-prefix: "search_query: "
+      document-prefix: "search_document: "
+    - name: nomic-embed-text-v2-moe
+      model: nomic-embed-text-v2-moe
+      query-prefix: "search_query: "
+      document-prefix: "search_document: "
+    - name: qwen3-embedding:0.6b (v0.3.0 default)
+      model: qwen3-embedding:0.6b
+      query-prefix: "Instruct: Given a customer question, retrieve the company document that answers it\nQuery: "
+    - name: embeddinggemma
+      model: embeddinggemma
+      query-prefix: "task: search result | query: "
+      document-prefix: "title: none | text: "
+  answers:
+    enabled: ${EVAL_ANSWERS:false}
+    # Same retrieval as production: EVAL_ANSWER_VARIANT / EVAL_ANSWER_THRESHOLD reproduce other setups,
+    # e.g. the v0.2.0 default: "nomic-embed-text (no prefix, v0.2.0 default)" with 0.5.
+    variant: ${EVAL_ANSWER_VARIANT:qwen3-embedding:0.6b (v0.3.0 default)}
+    similarity-threshold: ${EVAL_ANSWER_THRESHOLD:0.45}
